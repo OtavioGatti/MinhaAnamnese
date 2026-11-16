@@ -7,9 +7,11 @@ const {
   materialMatchesQuery,
   buildMaterialSearchTerms,
   normalizeMaterialType,
+  isPdfLink,
   isSafeExternalUrl,
 } = require('../services/clinicalMaterials');
 const {
+  checkPublishedLinks,
   findOrphanPageIds,
   isPdfBuffer,
   mapNotionPageToMaterial,
@@ -186,6 +188,68 @@ test('linha sem página no Notion é órfã; arquivada ou viva fica de fora', ()
   ];
 
   assert.deepEqual(findOrphanPageIds(existentes, ['aaaa1']), ['bbbb-2']);
+});
+
+test('link para o PDF do autor é reconhecido e a tela sabe disso mesmo bloqueada', () => {
+  assert.equal(isPdfLink('https://mini-cog.com/wp-content/uploads/2022/04/Mini-Cog.pdf'), true);
+  assert.equal(isPdfLink('https://www.mna-elderly.com/sites/default/files/MNA_%20por-BR.PDF'), true);
+  assert.equal(isPdfLink('https://www.scielo.br/j/anp/a/YgRksxZVZ4b9j3gS4gw97NN/?format=pdf&lang=pt'), true);
+  assert.equal(isPdfLink('https://www.dal.ca/sites/gmr/our-tools/clinical-frailty-scale.html'), false);
+  assert.equal(isPdfLink('https://exemplo.com/pdf-guia/'), false);
+  assert.equal(isPdfLink(''), false);
+
+  const row = {
+    slug: 'link-mini-cog',
+    title: 'Mini-Cog',
+    material_type: 'link_oficial',
+    external_url: 'https://mini-cog.com/arquivo.pdf',
+    status: 'published',
+  };
+  const semPro = mapMaterialRow(row, { hasProAccess: false });
+  assert.equal(semPro.linkIsPdf, true);
+  assert.equal(semPro.externalUrl, '');
+  assert.equal(mapMaterialRow({ ...row, external_url: 'https://mini-cog.com/' }, { hasProAccess: true }).linkIsPdf, false);
+  assert.equal(mapMaterialRow({ slug: 'p', title: 'P', material_type: 'proprio', storage_path: 'p.pdf' }).linkIsPdf, false);
+});
+
+function fakeResponse(status, contentType) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: new Headers(contentType ? { 'content-type': contentType } : {}),
+    body: { cancel: async () => {} },
+  };
+}
+
+test('a sync avisa link oficial quebrado sem tirar o item do ar', async () => {
+  const respostas = {
+    'https://ok.example/pagina': fakeResponse(200, 'text/html; charset=utf-8'),
+    'https://ok.example/escala.pdf': fakeResponse(200, 'application/pdf'),
+    'https://bloqueado.example/': fakeResponse(403, 'text/html'),
+    'https://mudou.example/escala.pdf': fakeResponse(200, 'text/html'),
+  };
+  const fetchImpl = async (url) => {
+    if (url === 'https://fora.example/') throw new Error('ECONNRESET');
+    return respostas[url];
+  };
+  const payloads = [
+    { slug: 'a', title: 'A', status: 'published', external_url: 'https://ok.example/pagina' },
+    { slug: 'b', title: 'B', status: 'published', external_url: 'https://ok.example/escala.pdf' },
+    { slug: 'c', title: 'C', status: 'published', external_url: 'https://bloqueado.example/' },
+    { slug: 'd', title: 'D', status: 'published', external_url: 'https://mudou.example/escala.pdf' },
+    { slug: 'e', title: 'E', status: 'published', external_url: 'https://fora.example/' },
+    // Rascunho e material sem link não são testados.
+    { slug: 'f', title: 'F', status: 'draft', external_url: 'https://fora.example/' },
+    { slug: 'g', title: 'G', status: 'published', external_url: null },
+  ];
+
+  const avisos = await checkPublishedLinks(payloads, { fetchImpl });
+
+  assert.deepEqual(avisos.map((aviso) => aviso.slug), ['c', 'd', 'e']);
+  assert.equal(avisos[0].problem, 'respondeu HTTP 403');
+  assert.equal(avisos[1].problem, 'devia abrir um PDF, mas veio text/html');
+  assert.match(avisos[2].problem, /não respondeu/);
+  assert.equal(avisos[0].url, 'https://bloqueado.example/');
 });
 
 test('só PDF de verdade é aceito', () => {

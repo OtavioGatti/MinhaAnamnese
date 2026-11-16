@@ -75,6 +75,17 @@ function isSafeExternalUrl(value) {
   }
 }
 
+// Link oficial que leva direto ao PDF do autor (e não à página dele). Decide o
+// rótulo do botão e o que a sync confere no endereço.
+function isPdfLink(value) {
+  try {
+    const url = new URL(String(value || ''));
+    return /\.pdf$/i.test(url.pathname) || url.searchParams.get('format')?.toLowerCase() === 'pdf';
+  } catch {
+    return false;
+  }
+}
+
 function getSearchTerms(query) {
   return normalizeSearchText(String(query || '').slice(0, MAX_QUERY_LENGTH))
     .split(' ')
@@ -123,6 +134,8 @@ function mapMaterialRow(row, { hasProAccess = false } = {}) {
     hasFile: !isLink && Boolean(row.storage_path),
     fileSize: !isLink && Number.isFinite(Number(row.file_size)) ? Number(row.file_size) : null,
     externalUrl: isLink && !locked && isSafeExternalUrl(row.external_url) ? row.external_url : '',
+    // Só diz se é PDF ou página; o endereço continua fora para quem não pode abrir.
+    linkIsPdf: isLink && isPdfLink(row.external_url),
     updatedAt: row.updated_at || null,
   };
 }
@@ -242,6 +255,7 @@ module.exports = {
   getMaterialsConfig,
   getPublishedMaterialRow,
   isMaterialsStorageAvailable,
+  isPdfLink,
   isSafeExternalUrl,
   listMaterials,
   mapMaterialRow,

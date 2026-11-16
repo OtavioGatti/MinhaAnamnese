@@ -11,6 +11,15 @@ const TYPE_LABELS = {
   link_oficial: 'Página oficial',
 };
 
+// Link oficial que abre direto o PDF do autor (o arquivo continua no site dele).
+function getTypeLabel(material) {
+  if (material.type === 'link_oficial' && material.linkIsPdf) {
+    return 'PDF oficial';
+  }
+
+  return TYPE_LABELS[material.type] || 'Material';
+}
+
 function formatFileSize(bytes) {
   const size = Number(bytes);
 
@@ -81,7 +90,7 @@ function MaterialCard({ material, busy, onDownload, onOpenLink, onRequestUpgrade
   return (
     <article className={`material-card ${material.locked ? 'locked' : ''}`}>
       <div className="material-card-head">
-        <span className="material-card-type">{TYPE_LABELS[material.type] || 'Material'}</span>
+        <span className="material-card-type">{getTypeLabel(material)}</span>
         {material.locked ? <span className="material-card-pro">Plano profissional</span> : null}
       </div>
       <h3>{material.title}</h3>
@@ -101,7 +110,7 @@ function MaterialCard({ material, busy, onDownload, onOpenLink, onRequestUpgrade
             rel="noopener noreferrer"
             onClick={() => onOpenLink(material)}
           >
-            Abrir página oficial
+            {material.linkIsPdf ? 'Abrir PDF oficial' : 'Abrir página oficial'}
           </a>
         ) : (
           <button

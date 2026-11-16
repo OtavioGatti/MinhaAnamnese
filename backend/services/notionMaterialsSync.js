@@ -10,6 +10,7 @@
 const {
   MATERIALS_BUCKET,
   buildMaterialSearchTerms,
+  isPdfLink,
   isSafeExternalUrl,
   normalizeMaterialSlug,
   normalizeMaterialType,
@@ -23,6 +24,12 @@ const NOTION_API_BASE_URL = 'https://api.notion.com/v1';
 const MAX_SYNC_PAGES = 500;
 const MAX_FILE_BYTES = 15 * 1024 * 1024;
 const PUBLICATION_STATUSES = new Set(['draft', 'published', 'archived']);
+const LINK_CHECK_TIMEOUT_MS = 10 * 1000;
+// Alguns sites recusam cliente sem cara de navegador; o aviso é para conferir à mão.
+const LINK_CHECK_HEADERS = {
+  'User-Agent': 'Mozilla/5.0 (compatible; MinhaAnamnese verificador de links)',
+  Accept: 'text/html,application/pdf;q=0.9,*/*;q=0.8',
+};
 
 function normalizeNotionId(value) {
   return String(value || '').replace(/^collection:\/\//, '').replace(/-/g, '').trim();
@@ -321,6 +328,55 @@ async function copyFileToStorage(file, slug) {
   };
 }
 
+/**
+ * Abre o link oficial como um navegador abriria. Devolve o problema em texto, ou
+ * null se abriu. Link para PDF precisa devolver PDF: site que reorganiza os
+ * arquivos costuma responder 200 com uma página no lugar.
+ */
+async function checkExternalLink(url, { fetchImpl = fetch, timeoutMs = LINK_CHECK_TIMEOUT_MS } = {}) {
+  let response;
+
+  try {
+    response = await fetchImpl(url, {
+      method: 'GET',
+      redirect: 'follow',
+      headers: LINK_CHECK_HEADERS,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch {
+    return 'não respondeu (tempo esgotado ou erro de rede)';
+  }
+
+  // Só o cabeçalho interessa; o corpo é descartado.
+  await response.body?.cancel?.().catch(() => {});
+
+  if (!response.ok) {
+    return `respondeu HTTP ${response.status}`;
+  }
+
+  const contentType = String(response.headers?.get?.('content-type') || '').toLowerCase();
+
+  if (isPdfLink(url) && !contentType.includes('pdf')) {
+    return `devia abrir um PDF, mas veio ${contentType.split(';')[0] || 'conteúdo sem tipo'}`;
+  }
+
+  return null;
+}
+
+// Aviso, não bloqueio: site fora do ar por algumas horas não pode tirar o item
+// do catálogo nem impedir a atualização do texto. Quem roda a sync decide.
+async function checkPublishedLinks(payloads, options = {}) {
+  const links = (payloads || []).filter((row) => row.status === 'published' && row.external_url);
+  const results = await Promise.all(links.map(async (row) => ({
+    slug: row.slug,
+    title: row.title,
+    url: row.external_url,
+    problem: await checkExternalLink(row.external_url, options),
+  })));
+
+  return results.filter((result) => result.problem);
+}
+
 async function syncNotionMaterials() {
   const pages = await queryNotionMaterialPages();
   const existingRows = await requestSupabase(
@@ -395,16 +451,21 @@ async function syncNotionMaterials() {
     });
   }
 
+  const linkWarnings = await checkPublishedLinks(payloads);
+
   return {
     totalFromNotion: pages.length,
     synced,
     filesCopied,
     archivedOrphans: orphanPageIds.length,
     skipped,
+    linkWarnings,
   };
 }
 
 module.exports = {
+  checkExternalLink,
+  checkPublishedLinks,
   findOrphanPageIds,
   getNotionMaterialsConfig,
   isNotionMaterialsSyncConfigured,
