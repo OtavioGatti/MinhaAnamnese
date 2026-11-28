@@ -1120,7 +1120,8 @@ function summarizeCheckout({ events = [], subscriptions = [], payments = [], now
   // "Foram ao Mercado Pago" cai sem que as vendas caiam.
   // Mensal e semestral usam os mesmos eventos; o plano separa (evento antigo,
   // sem plano, é do mensal — o semestral na página veio depois).
-  const doSemestral = (event) => event.metadata?.plan_key === 'semiannual';
+  // O anual paga pela mesma página do semestral e entra nas mesmas linhas.
+  const doSemestral = (event) => ['semiannual', 'annual'].includes(event.metadata?.plan_key);
   const resultadosNaPagina = doEvento('checkout_cartao_resultado');
   const resultadosDoCartao = resultadosNaPagina.filter((event) => !doSemestral(event));
   const resultadosDoSemestral = resultadosNaPagina.filter(doSemestral);

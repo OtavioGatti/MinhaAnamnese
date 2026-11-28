@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { BILLING_PLANS } from '../billingPlans';
 import { DIAGNOSTIC_HYPOTHESES_ENABLED } from '../config';
 import { LETTER_TYPES } from '../letterTypes';
 import { buildProFeatureList, estimatePerMonthPrice, summarizeTrialUsage } from '../lib/proOffer';
+import OfferCountdown from './OfferCountdown';
 
 function formatCurrencyBRL(value) {
   return new Intl.NumberFormat('pt-BR', {
@@ -34,7 +35,7 @@ const PLAN_MONTHS = {
   semiannual: 6,
 };
 
-function PlanOptionCard({ plan, featured, loading, discountRate, onConfirm }) {
+function PlanOptionCard({ plan, featured, loading, discountRate, onConfirm, footnote = '' }) {
   const discountedPriceCopy = getDiscountedPriceCopy(plan, discountRate);
   const perMonth = PLAN_MONTHS[plan.key]
     ? estimatePerMonthPrice(plan.price, PLAN_MONTHS[plan.key], discountRate)
@@ -69,6 +70,52 @@ function PlanOptionCard({ plan, featured, loading, discountRate, onConfirm }) {
       </ul>
       <button type="button" className="btn btn-primario" onClick={() => onConfirm(plan.key)} disabled={loading}>
         {loading ? 'Abrindo checkout...' : `Escolher ${plan.label}`}
+      </button>
+      {footnote ? <p className="plan-comparison-footnote">{footnote}</p> : null}
+    </section>
+  );
+}
+
+// Oferta do plano anual (Black Friday 2026): cartão próprio, acima dos outros
+// dois. Textos fechados com o dono; o único prazo mostrado é o real. Preço
+// fixo: desconto de indicação não se aplica.
+function AnnualOfferCard({ plan, offer, loading, onConfirm, onShown, onCountdownClick }) {
+  // Uma vez por abertura do quadro: é o "cartão apareceu" da medição.
+  useEffect(() => {
+    onShown?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return (
+    <section className="plan-comparison-column featured plan-comparison-annual" aria-label={plan.title}>
+      <div className="plan-comparison-featured-top">
+        <div className="plan-comparison-title-stack">
+          <span className="plan-comparison-badge pro">{plan.badge}</span>
+          <h3>{plan.title}</h3>
+        </div>
+        <div className="plan-comparison-price">
+          {/* O riscado nunca aparece sem o rótulo: é o custo de 12 mensalidades, não um preço antigo do anual. */}
+          <span className="plan-comparison-reference">
+            <s className="plan-comparison-price-original">{plan.referencePriceCopy}</s>
+            {' '}
+            <span>{plan.referenceLabelCopy}</span>
+          </span>
+          <strong>{plan.priceCopy}</strong>
+          <span>{plan.periodCopy}</span>
+        </div>
+      </div>
+      <p>{plan.supportCopy}</p>
+      <ul>
+        {plan.features.map((item) => (
+          <li key={item}>{item}</li>
+        ))}
+      </ul>
+      <p className="plan-comparison-annual-countdown">
+        <OfferCountdown offer={offer} onClick={onCountdownClick} />
+      </p>
+      <p className="plan-comparison-annual-deadline">{plan.deadlineCopy}</p>
+      <button type="button" className="btn btn-primario" onClick={() => onConfirm(plan.key)} disabled={loading}>
+        {loading ? 'Abrindo checkout...' : plan.buttonCopy}
       </button>
     </section>
   );
@@ -225,6 +272,11 @@ function PlanComparisonModal({
   referralLocked = false,
   onApplyReferralCode,
   checkoutError = '',
+  // Oferta do anual: dentro do prazo e para quem não tem plano pago vigente.
+  showAnnualOffer = false,
+  annualOffer = null,
+  onAnnualOfferShown,
+  onAnnualCountdownClick,
   onClose,
   onConfirm,
 }) {
@@ -234,7 +286,16 @@ function PlanComparisonModal({
 
   const monthlyPlan = plans.monthly;
   const semiannualPlan = plans.semiannual;
+  const annualPlan = showAnnualOffer && annualOffer?.open ? plans.annual : null;
   const discountRate = Number(referralDiscount?.rate) || 0;
+  // Linha discreta no semestral, só com a oferta no ar. A diferença é calculada
+  // pelo preço que a pessoa de fato vê no semestral (com desconto de indicação,
+  // se houver), para o número ser sempre verdadeiro.
+  const semiannualCharged = Math.round(semiannualPlan.price * (1 - discountRate) * 100) / 100;
+  const annualExtra = annualPlan ? Math.round((annualPlan.price - semiannualCharged) * 100) / 100 : 0;
+  const semiannualFootnote = annualPlan && annualExtra > 0
+    ? `Por ${formatCurrencyBRL(annualExtra)} a mais, o plano anual dura o dobro. Só até segunda.`
+    : '';
   const usageItems = isTrialAccess || isTrialExpired ? summarizeTrialUsage(trialUsage?.used) : [];
   let title = 'Escolha seu Plano Profissional';
   let subtitle = 'Mensal recorrente para não lembrar de pagar todo mês, ou semestral com melhor custo.';
@@ -280,6 +341,17 @@ function PlanComparisonModal({
 
           <TrialUsageSummary items={usageItems} isTrialExpired={isTrialExpired && !isTrialAccess} />
 
+          {annualPlan ? (
+            <AnnualOfferCard
+              plan={annualPlan}
+              offer={annualOffer}
+              loading={loading && loadingPlanKey === annualPlan.key}
+              onConfirm={onConfirm}
+              onShown={onAnnualOfferShown}
+              onCountdownClick={onAnnualCountdownClick}
+            />
+          ) : null}
+
           <div className="plan-comparison-grid">
             <PlanOptionCard
               plan={monthlyPlan}
@@ -291,10 +363,11 @@ function PlanComparisonModal({
 
             <PlanOptionCard
               plan={semiannualPlan}
-              featured
+              featured={!annualPlan}
               loading={loading && loadingPlanKey === semiannualPlan.key}
               discountRate={discountRate}
               onConfirm={onConfirm}
+              footnote={semiannualFootnote}
             />
           </div>
 

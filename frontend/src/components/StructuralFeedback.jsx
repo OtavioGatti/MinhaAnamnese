@@ -29,6 +29,8 @@ function StructuralFeedback({
   onPaywallAction,
   paywallTitle,
   paywallDescription,
+  // Oferta com prazo, quando houver (cronômetro + botão).
+  paywallExtra = null,
   paywallButtonLabel,
   checkoutError,
   canImprove,
@@ -158,6 +160,7 @@ function StructuralFeedback({
           <div className="feedback-placeholder feedback-placeholder-highlight">
             <strong>{paywallTitle}</strong>
             <span>{paywallDescription}</span>
+            {paywallExtra}
             <div className="feedback-action-row">
               <button
                 className="btn btn-primario"

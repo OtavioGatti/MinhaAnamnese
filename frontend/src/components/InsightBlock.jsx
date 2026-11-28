@@ -39,6 +39,8 @@ function InsightBlock({
   checkoutError,
   paywallTitle,
   paywallDescription,
+  // Oferta com prazo, quando houver (cronômetro + botão).
+  paywallExtra = null,
   paywallButtonLabel,
   paywallHighlights = [],
 }) {
@@ -135,6 +137,7 @@ function InsightBlock({
 
             <div className="insight-paywall-label">{paywallTitle}</div>
             <div className="feedback-helper-copy">{paywallDescription}</div>
+            {paywallExtra}
 
             {paywallHighlights.length > 0 ? (
               <ul className="insight-paywall-list">

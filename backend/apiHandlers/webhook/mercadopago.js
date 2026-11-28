@@ -7,7 +7,9 @@ const {
   isExpectedChargedAmount,
   normalizeDiscountRate,
   normalizePlanKey,
+  planAllowsAffiliate,
 } = require('../../config/billingPlans');
+const { recordServerEvent } = require('../../services/serverEvents');
 const {
   cancelAffiliateCommissionForRefund,
   createAffiliateCommission,
@@ -459,9 +461,15 @@ function shouldRecordCommission(status) {
 function buildPaymentSnapshot(payment, userId, plan = null, subscription = null, affiliate = null, processedAt = null) {
   const status = payment.status || 'unknown';
   const amount = toProviderAmount(payment.transaction_amount);
-  const commissionAmount = affiliate && amount !== null && shouldRecordCommission(status)
+  // Plano sem indicação (anual): a comissão é zero por regra, e fica gravada
+  // como 0 (não vazio) para a linha dizer isso sozinha.
+  const planoSemIndicacao = Boolean(plan) && !planAllowsAffiliate(plan);
+  const comissaoDoAfiliado = affiliate && amount !== null && shouldRecordCommission(status)
     ? calculateCommissionAmount(amount, affiliate.commission_rate)
     : null;
+  const commissionAmount = planoSemIndicacao
+    ? (shouldRecordCommission(status) ? 0 : null)
+    : comissaoDoAfiliado;
 
   return {
     paymentId: payment.id,
@@ -475,8 +483,10 @@ function buildPaymentSnapshot(payment, userId, plan = null, subscription = null,
     planKey: plan?.key || null,
     billingKind: plan?.billingKind || null,
     preapprovalId: subscription?.preapproval_id || getPaymentPreapprovalId(payment) || null,
-    affiliateId: affiliate?.id || null,
-    affiliateCode: affiliate?.code || getAffiliateCodeForPayment(payment, subscription) || null,
+    affiliateId: planoSemIndicacao ? null : (affiliate?.id || null),
+    affiliateCode: planoSemIndicacao
+      ? null
+      : (affiliate?.code || getAffiliateCodeForPayment(payment, subscription) || null),
     commissionAmount,
     externalReference: payment.external_reference || null,
     payerEmail: getPaymentMetadata(payment).email || payment?.payer?.email || subscription?.payer_email || null,
@@ -881,7 +891,11 @@ async function handlePaymentWebhook(resourceId, accessToken, supabase, preapprov
   const plan = resolvePlanForPayment(payment, subscription);
   const userId = getPaymentUserId(payment, subscription);
   const affiliateCode = getAffiliateCodeForPayment(payment, subscription);
-  const affiliate = affiliateCode ? await getAffiliateByCode(affiliateCode).catch(() => null) : null;
+  // Plano sem indicação (anual): mesmo que o pagamento traga um código, não há
+  // desconto aceito nem comissão criada.
+  const affiliate = affiliateCode && !(plan && !planAllowsAffiliate(plan))
+    ? await getAffiliateByCode(affiliateCode).catch(() => null)
+    : null;
 
   if (isRevokedPaymentStatus(payment?.status)) {
     if (isCardValidationRefund({ existingPayment, payment, subscription, preapprovalId })) {
@@ -1003,6 +1017,13 @@ async function handlePaymentWebhook(resourceId, accessToken, supabase, preapprov
   // Só depois de acesso liberado e pagamento gravado como processado.
   await notifyApprovedPaymentSafely({ payment, plan, subscription, targetUser, accessUntil, accessToken }).catch(() => null);
 
+  // Medição: só chega aqui uma vez por pagamento (a idempotência é lá em cima).
+  await recordServerEvent({
+    eventName: 'pagamento_aprovado',
+    userId: targetUser.id,
+    metadata: { plan_key: plan.key, billing_kind: plan.billingKind },
+  }).catch(() => null);
+
   return { processed: true };
 }
 
@@ -1084,6 +1105,7 @@ module.exports.isSubscriptionWebhook = isSubscriptionWebhook;
 module.exports.pickMostRecentAuthorizedPayment = pickMostRecentAuthorizedPayment;
 module.exports.reconcileSubscriptionByPreapprovalId = reconcileSubscriptionByPreapprovalId;
 module.exports.buildPaymentSnapshot = buildPaymentSnapshot;
+module.exports.getNextPlanExpirationDate = getNextPlanExpirationDate;
 module.exports.describeUnlinkedApprovedPayment = describeUnlinkedApprovedPayment;
 module.exports.isCardValidationRefund = isCardValidationRefund;
 module.exports.getPaymentPreapprovalId = getPaymentPreapprovalId;

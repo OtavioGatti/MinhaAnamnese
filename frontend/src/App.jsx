@@ -69,7 +69,11 @@ import {
 import LegalConsentModal from './components/LegalConsentModal';
 import LegalDocumentPage, { LEGAL_DOCUMENT_VERSION } from './components/LegalDocumentPage';
 import WelcomeOnboardingModal from './components/WelcomeOnboardingModal';
-import { BILLING_PLANS, DEFAULT_PLAN_KEY, PRO_PLAN_PERIOD_COPY, PRO_PLAN_PRICE_COPY } from './billingPlans';
+import AnnualOfferBar from './components/AnnualOfferBar';
+import AnnualOfferInline from './components/AnnualOfferInline';
+import AnnualOfferWelcome from './components/AnnualOfferWelcome';
+import { normalizeOfferOrigin, offerOriginFromSearch, useAnnualOffer } from './lib/annualOffer';
+import { BILLING_PLANS, ONE_TIME_PLAN_KEYS, DEFAULT_PLAN_KEY, PRO_PLAN_PERIOD_COPY, PRO_PLAN_PRICE_COPY } from './billingPlans';
 import { describeTrialUsage, summarizeTrialUsage } from './lib/proOffer';
 import { guides } from './data/guides';
 import { supabase, consumeSignupConfirmationIntent } from './lib/supabaseClient';
@@ -313,6 +317,49 @@ function getLegalPageFromPath() {
 
 function getNormalizedPathname() {
   return window.location.pathname.replace(/\/+$/, '') || '/';
+}
+
+// --- oferta do plano anual (Black Friday 2026) -------------------------------
+
+// Link direto para o pagamento do anual (e-mail, WhatsApp, posts). Depois do
+// prazo, cai na tela de planos normal.
+const ANNUAL_DIRECT_PATH = '/assinar/anual';
+// Quem chegou pelo link sem sessão pode estar criando a conta agora: a marca
+// sobrevive à confirmação do e-mail e faz a tela da oferta aparecer antes das
+// boas-vindas. Guarda só a origem (email, whatsapp, post) ou "link".
+const ANNUAL_CAMPAIGN_SIGNUP_KEY = 'minha-anamnese-oferta-anual-2026-cadastro';
+
+function isAnnualDirectLink() {
+  return getNormalizedPathname() === ANNUAL_DIRECT_PATH;
+}
+
+// /planos abre a tela de planos (com o anual em destaque enquanto durar).
+function isPlansLink() {
+  return getNormalizedPathname() === '/planos';
+}
+
+function readCampaignSignupMarker() {
+  try {
+    return localStorage.getItem(ANNUAL_CAMPAIGN_SIGNUP_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function saveCampaignSignupMarker(origem) {
+  try {
+    localStorage.setItem(ANNUAL_CAMPAIGN_SIGNUP_KEY, origem || 'link');
+  } catch {
+    // Sem storage a pessoa só não vê a tela da oferta no cadastro.
+  }
+}
+
+function clearCampaignSignupMarker() {
+  try {
+    localStorage.removeItem(ANNUAL_CAMPAIGN_SIGNUP_KEY);
+  } catch {
+    // nada a limpar
+  }
 }
 
 function isPasswordRecoveryPath() {
@@ -1111,6 +1158,21 @@ function App() {
   const [evolutionRefreshToken, setEvolutionRefreshToken] = useState(0);
   const [qualityScore, setQualityScore] = useState(() => createEmptyQualityScore());
   const [planComparisonState, setPlanComparisonState] = useState({ open: false, origin: 'home' });
+  // Oferta do plano anual (Black Friday 2026).
+  // - `annualOffer`: prazo e cronômetro, pela hora do servidor;
+  // - links /assinar/anual (pagamento direto) e /planos: lembrados até a conta
+  //   carregar (sem sessão, pede o login e continua na volta);
+  // - origem (email, whatsapp, post, ou o lugar da tela): só para a medição.
+  //   A do link vale mais que a do lugar clicado.
+  const annualOffer = useAnnualOffer();
+  const pendingAnnualDirectRef = useRef(isAnnualDirectLink());
+  const pendingPlansLinkRef = useRef(isPlansLink());
+  const annualLinkOriginRef = useRef(
+    isAnnualDirectLink() || isPlansLink() ? offerOriginFromSearch(window.location.search) : null,
+  );
+  const annualOfferOriginRef = useRef(annualLinkOriginRef.current);
+  // Tela da oferta para o cadastro novo vindo do link, antes das boas-vindas.
+  const [annualWelcomeOpen, setAnnualWelcomeOpen] = useState(false);
   // Tamanho do catálogo para a lista do Profissional no quadro de planos. Busca
   // quando o quadro abre pela primeira vez; se falhar, a lista sai sem números
   // e a próxima abertura tenta de novo.
@@ -1158,6 +1220,8 @@ function App() {
   // Cada abertura do semestral é uma rodada: fechar o modal encerra as
   // consultas ao servidor da rodada anterior.
   const semiannualRoundRef = useRef(0);
+  // Qual plano de pagamento único está no modal (semestral ou anual).
+  const semiannualPlanRef = useRef('semiannual');
   const [checkoutNaPagina] = useState(() => {
     let guardado = null;
 
@@ -1935,8 +1999,17 @@ function App() {
       return;
     }
 
+    // Cadastro novo vindo do link da campanha: primeiro a tela da oferta. As
+    // boas-vindas vêm depois, se a pessoa escolher testar antes.
+    if (annualOffer.open && readCampaignSignupMarker() !== null) {
+      setWelcomeOnboardingOpen(false);
+      setAnnualWelcomeOpen(true);
+      return;
+    }
+
+    setAnnualWelcomeOpen(false);
     setWelcomeOnboardingOpen(true);
-  }, [accessState?.isTrialAccess, authMode, profile, user?.id]);
+  }, [accessState?.isTrialAccess, annualOffer.open, authMode, profile, user?.id]);
 
   useEffect(() => {
     async function carregarStatsAnamneses() {
@@ -2580,6 +2653,7 @@ function App() {
     }));
     setCheckoutLoadingOrigin(origin);
     setCheckoutLoadingPlanKey(planKey);
+
     trackEvent('upgrade_click', {
       template: templateSelecionado || null,
       text_length: resultado.trim().length || texto.trim().length,
@@ -2606,6 +2680,8 @@ function App() {
         affiliateCode: readAffiliateReferralCode() || null,
         affiliateCodeSource: readAffiliateReferralSource(),
         sourceUrl: window.location.href,
+        // Oferta do anual: por onde a pessoa chegou (lista fechada), só medição.
+        origem: planKey === 'annual' ? annualOfferOriginRef.current : null,
       })
       .then(async (response) => {
         const esperaMs = Math.round(performance.now() - inicioDoCheckout);
@@ -2690,6 +2766,105 @@ function App() {
     setPlanComparisonState({ open: true, origin });
   };
 
+  // Oferta do anual: dentro do prazo e só para conta logada sem plano pago
+  // vigente. Espera o perfil: sem ele não dá para saber se há plano pago.
+  const showAnnualOffer = annualOffer.open
+    && Boolean(user?.id)
+    && Boolean(profile)
+    && !accessState?.isPaidProAccess;
+
+  // Abre o pagamento do anual direto. `local` é onde a pessoa clicou (barra,
+  // cartao, bloqueio); a origem do link (email, whatsapp, post) vale mais.
+  const openAnnualCheckout = (local = null) => {
+    annualOfferOriginRef.current = annualLinkOriginRef.current || normalizeOfferOrigin(local);
+    handleConfirmPlanComparison('annual');
+  };
+
+  const handleAnnualCountdownClick = (local) => {
+    trackEvent('cronometro_click', { plan_key: 'annual', local });
+    openAnnualCheckout(local);
+  };
+
+  // A barra apareceu: uma vez por acesso.
+  useEffect(() => {
+    if (!showAnnualOffer) {
+      return;
+    }
+
+    trackEvent(
+      'oferta_anual_exibida',
+      { plan_key: 'annual', local: 'barra', origem: annualLinkOriginRef.current },
+      { eventKey: 'oferta_anual_exibida:barra' },
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showAnnualOffer]);
+
+  // Links /assinar/anual e /planos.
+  // - Sem sessão: pede o login; este efeito roda de novo quando a conta entrar.
+  //   No link direto fica a marca de campanha, para o caso de ser cadastro novo.
+  // - Com sessão: /assinar/anual abre o pagamento, sem tela no meio. Depois do
+  //   prazo (ou com plano pago), os dois levam à tela de planos normal.
+  useEffect(() => {
+    if (loadingUser || (!pendingAnnualDirectRef.current && !pendingPlansLinkRef.current)) {
+      return;
+    }
+
+    if (!user?.id) {
+      if (pendingAnnualDirectRef.current && annualOffer.open) {
+        saveCampaignSignupMarker(annualLinkOriginRef.current);
+      }
+
+      setAuthPanelAberto(true);
+      setAuthMode('login');
+      return;
+    }
+
+    if (!profile) {
+      return;
+    }
+
+    const direto = pendingAnnualDirectRef.current;
+    pendingAnnualDirectRef.current = false;
+    pendingPlansLinkRef.current = false;
+
+    if (direto && showAnnualOffer) {
+      // Conta recém-criada pelo link: quem cuida é a tela da oferta, antes das
+      // boas-vindas (efeito do onboarding).
+      if (accessState?.isTrialAccess && !profile.welcome_onboarding_seen_at) {
+        saveCampaignSignupMarker(annualLinkOriginRef.current);
+        return;
+      }
+
+      clearCampaignSignupMarker();
+      trackEvent('oferta_checkout_direto_aberto', {
+        plan_key: 'annual',
+        origem: annualLinkOriginRef.current,
+      });
+      openAnnualCheckout(null);
+      return;
+    }
+
+    handleUpgradeInsights('home');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadingUser, user?.id, profile, annualOffer.open]);
+
+  // Cadastro novo vindo do link: escolheu pagar agora.
+  const handleAnnualWelcomeBuy = () => {
+    trackEvent('cadastro_campanha_pagou_direto', { plan_key: 'annual', origem: annualLinkOriginRef.current });
+    clearCampaignSignupMarker();
+    setAnnualWelcomeOpen(false);
+    openAnnualCheckout(null);
+  };
+
+  // Cadastro novo vindo do link: preferiu o teste normal de 7 dias. O prazo da
+  // oferta não muda por isso.
+  const handleAnnualWelcomeTryFirst = () => {
+    trackEvent('cadastro_campanha_testar_antes', { plan_key: 'annual', origem: annualLinkOriginRef.current });
+    clearCampaignSignupMarker();
+    setAnnualWelcomeOpen(false);
+    setWelcomeOnboardingOpen(true);
+  };
+
   const handleUpgradeTemplates = () => {
     handleUpgradeInsights('templates');
   };
@@ -2741,8 +2916,27 @@ function App() {
       return;
     }
 
-    // Semestral aqui mesmo (cartão à vista ou Pix), sem ir ao Mercado Pago.
-    if (planKey === 'semiannual' && checkoutNaPagina.semestral && user?.id && user?.email) {
+    // Semestral e anual aqui mesmo (cartão à vista ou Pix), sem ir ao Mercado Pago.
+    if (planKey === 'annual') {
+      // Fora do prazo (ou já com plano pago) o anual não existe: mostra os planos.
+      if (!showAnnualOffer) {
+        handleUpgradeInsights(origin);
+        return;
+      }
+
+      // Clique vindo do cartão do quadro de planos, se nenhum outro lugar marcou.
+      if (!annualOfferOriginRef.current) {
+        annualOfferOriginRef.current = 'cartao';
+      }
+
+      trackEvent('oferta_anual_click', {
+        origin,
+        plan_key: planKey,
+        origem: annualOfferOriginRef.current,
+      });
+    }
+
+    if (ONE_TIME_PLAN_KEYS.includes(planKey) && checkoutNaPagina.semestral && user?.id && user?.email) {
       trackEvent('upgrade_click', {
         template: templateSelecionado || null,
         text_length: resultado.trim().length || texto.trim().length,
@@ -2751,8 +2945,9 @@ function App() {
         plan_key: planKey,
         via: 'pagina',
       });
+      semiannualPlanRef.current = planKey;
       semiannualRoundRef.current += 1;
-      setSemiannualState({ open: true, origin, stage: 'formulario', message: '', pix: null, metodo: null });
+      setSemiannualState({ open: true, planKey, origin, stage: 'formulario', message: '', pix: null, metodo: null });
       return;
     }
 
@@ -2771,6 +2966,11 @@ function App() {
   };
 
   const reportarAssinaturaAoMeta = (planKey, reference) => {
+    // A oferta do anual não vai ao Pixel: a compra acontece na área logada.
+    if (planKey === 'annual') {
+      return;
+    }
+
     trackMetaSubscribe({
       value: metaChargedAmountRef.current[planKey],
       reference: `${planKey}:${reference || ''}`,
@@ -2799,8 +2999,8 @@ function App() {
         }
 
         setSemiannualState((current) => ({ ...current, stage: 'confirmado' }));
-        trackEvent('checkout_cartao_confirmado', { plan_key: 'semiannual' });
-        reportarAssinaturaAoMeta('semiannual', orderId);
+        trackEvent('checkout_cartao_confirmado', { plan_key: semiannualPlanRef.current });
+        reportarAssinaturaAoMeta(semiannualPlanRef.current, orderId);
         return;
       }
 
@@ -2817,7 +3017,9 @@ function App() {
     const inicio = performance.now();
 
     const response = await api.post('/create-checkout', {
-      planKey: 'semiannual',
+      planKey: semiannualPlanRef.current,
+      // Oferta do anual: por onde a pessoa chegou (lista fechada), só medição.
+      origem: semiannualPlanRef.current === 'annual' ? annualOfferOriginRef.current : null,
       payment: toOrderPaymentInput(dados),
       deviceId: readMercadoPagoDeviceId(),
       affiliateCode: readAffiliateReferralCode() || null,
@@ -2825,11 +3027,11 @@ function App() {
       sourceUrl: window.location.href,
     });
     const desfecho = describeSemiannualResult(response);
-    guardarValorCobrado('semiannual', response);
+    guardarValorCobrado(semiannualPlanRef.current, response);
 
     // Só o tipo do resultado e o código do motivo: nada do cartão.
     trackEvent('checkout_cartao_resultado', {
-      plan_key: 'semiannual',
+      plan_key: semiannualPlanRef.current,
       origin,
       resultado: desfecho.kind,
       motivo: desfecho.code || null,
@@ -2845,8 +3047,8 @@ function App() {
       }
 
       setSemiannualState((current) => ({ ...current, stage: 'confirmado', metodo: 'cartao' }));
-      trackEvent('checkout_cartao_confirmado', { plan_key: 'semiannual' });
-      reportarAssinaturaAoMeta('semiannual', desfecho.orderId);
+      trackEvent('checkout_cartao_confirmado', { plan_key: semiannualPlanRef.current });
+      reportarAssinaturaAoMeta(semiannualPlanRef.current, desfecho.orderId);
       return desfecho;
     }
 
@@ -2871,7 +3073,7 @@ function App() {
     // Servidor com o caminho novo desligado: segue pelo Mercado Pago como antes.
     if (desfecho.kind === 'checkout_antigo') {
       setSemiannualState((current) => ({ ...current, open: false }));
-      startCheckoutFlow(origin, 'semiannual');
+      startCheckoutFlow(origin, semiannualPlanRef.current);
       return desfecho;
     }
 
@@ -2904,8 +3106,8 @@ function App() {
     const origin = semiannualState.origin || 'home';
     semiannualRoundRef.current += 1;
     setSemiannualState((current) => ({ ...current, open: false, offerHostedCheckout: false }));
-    trackEvent('checkout_cartao_resultado', { plan_key: 'semiannual', origin, resultado });
-    startCheckoutFlow(origin, 'semiannual');
+    trackEvent('checkout_cartao_resultado', { plan_key: semiannualPlanRef.current, origin, resultado });
+    startCheckoutFlow(origin, semiannualPlanRef.current);
   };
 
   const handleRestartSemiannual = () => {
@@ -3921,6 +4123,16 @@ function App() {
 
   return (
     <div className="container">
+      {showAnnualOffer ? (
+        <AnnualOfferBar
+          offer={annualOffer}
+          isTrialAccess={Boolean(accessState?.isTrialAccess)}
+          trialEndsAt={accessState?.trialEndsAt || null}
+          onCta={() => openAnnualCheckout('barra')}
+          onCountdownClick={() => handleAnnualCountdownClick('barra')}
+        />
+      ) : null}
+
       <div className="product-topbar">
         <div className="product-topbar-brand">
           <div className="product-topbar-logo">
@@ -4515,6 +4727,13 @@ function App() {
                   onPaywallAction={() => handleAnalysisAccessAction('home')}
                   paywallTitle={paywallUi.title}
                   paywallDescription={paywallUi.description}
+                  paywallExtra={showAnnualOffer && !accessState?.isTrialAccess ? (
+                    <AnnualOfferInline
+                      offer={annualOffer}
+                      onCta={() => openAnnualCheckout('bloqueio')}
+                      onCountdownClick={() => handleAnnualCountdownClick('bloqueio')}
+                    />
+                  ) : null}
                   paywallButtonLabel={paywallUi.buttonLabel}
                   checkoutError={homeCheckoutError}
                   canImprove={Boolean(texto.trim())}
@@ -4538,6 +4757,13 @@ function App() {
                   checkoutError={homeCheckoutError}
                   paywallTitle={paywallUi.title}
                   paywallDescription={paywallUi.description}
+                  paywallExtra={showAnnualOffer && !accessState?.isTrialAccess ? (
+                    <AnnualOfferInline
+                      offer={annualOffer}
+                      onCta={() => openAnnualCheckout('bloqueio')}
+                      onCountdownClick={() => handleAnnualCountdownClick('bloqueio')}
+                    />
+                  ) : null}
                   paywallButtonLabel={paywallUi.buttonLabel}
                   paywallHighlights={paywallUi.highlights}
                 />
@@ -4833,8 +5059,24 @@ function App() {
         referralLocked={Boolean(profile?.referral?.code)}
         onApplyReferralCode={handleApplyReferralCode}
         checkoutError={checkoutErrors[planComparisonState.origin] || ''}
+        showAnnualOffer={showAnnualOffer}
+        annualOffer={annualOffer}
+        onAnnualOfferShown={() => trackEvent('oferta_anual_exibida', {
+          origin: planComparisonState.origin,
+          plan_key: 'annual',
+          local: 'cartao',
+          origem: annualLinkOriginRef.current,
+        })}
+        onAnnualCountdownClick={() => handleAnnualCountdownClick('cartao')}
         onClose={() => setPlanComparisonState((current) => ({ ...current, open: false }))}
-        onConfirm={handleConfirmPlanComparison}
+        onConfirm={(planKey) => {
+          // Clique no cartão do anual: a origem do link vale mais que o lugar.
+          if (planKey === 'annual') {
+            annualOfferOriginRef.current = annualLinkOriginRef.current || 'cartao';
+          }
+
+          handleConfirmPlanComparison(planKey);
+        }}
       />
 
       {cardCheckoutState.open ? (
@@ -4860,10 +5102,21 @@ function App() {
         <Suspense fallback={null}>
           <SemiannualCheckoutModal
             open
+            plan={BILLING_PLANS[semiannualState.planKey] || BILLING_PLANS.semiannual}
+            offer={annualOffer}
+            onGoToApp={() => {
+              handleCloseSemiannual();
+              handleNavigate('home');
+              window.requestAnimationFrame(() => textoInputRef.current?.focus());
+            }}
             publicKey={MERCADO_PAGO_ORDERS_PUBLIC_KEY}
             email={user?.email || ''}
-            amount={estimateMonthlyCharge(BILLING_PLANS.semiannual.price, referralDiscount?.rate)}
-            listPrice={BILLING_PLANS.semiannual.price}
+            amount={estimateMonthlyCharge(
+              (BILLING_PLANS[semiannualState.planKey] || BILLING_PLANS.semiannual).price,
+              // O anual não tem desconto de indicação.
+              semiannualState.planKey === 'annual' ? 0 : referralDiscount?.rate,
+            )}
+            listPrice={(BILLING_PLANS[semiannualState.planKey] || BILLING_PLANS.semiannual).price}
             stage={semiannualState.stage}
             message={semiannualState.message}
             offerHostedCheckout={Boolean(semiannualState.offerHostedCheckout)}
@@ -4923,6 +5176,13 @@ function App() {
       />
 
       <ProductTip tip={activeTip} onDismiss={dismissActiveTip} />
+
+      <AnnualOfferWelcome
+        open={annualWelcomeOpen}
+        offer={annualOffer}
+        onBuy={handleAnnualWelcomeBuy}
+        onTryFirst={handleAnnualWelcomeTryFirst}
+      />
 
       <WelcomeOnboardingModal
         open={welcomeOnboardingOpen}

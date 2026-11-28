@@ -65,9 +65,20 @@ function openAppButton() {
   return { label: BOTAO_ABRIR, url: getAppUrl() };
 }
 
+// Planos de pagamento único. Os textos do semestral foram aprovados pelo dono;
+// o anual usa os mesmos, só trocando o nome do plano.
+const NOME_DO_PLANO_UNICO = {
+  semiannual: { rotulo: 'Semestral', adjetivo: 'semestral' },
+  annual: { rotulo: 'Anual', adjetivo: 'anual' },
+};
+
+function nomeDoPlanoUnico(planKey) {
+  return NOME_DO_PLANO_UNICO[planKey] || NOME_DO_PLANO_UNICO.semiannual;
+}
+
 // 1 e 1b. Primeira cobrança aprovada.
 function buildWelcomeEmail({ planKey, amount, discounted = false, nextPaymentDate = null, accessUntil = null }) {
-  const semestral = planKey === 'semiannual';
+  const semestral = Object.prototype.hasOwnProperty.call(NOME_DO_PLANO_UNICO, planKey);
   const valor = withDiscountNote(formatMoney(amount), discounted);
   const paragraphs = [
     'Seu pagamento foi aprovado e o <strong>Plano Profissional</strong> do Minha Anamnese já está ativo na sua conta.',
@@ -76,7 +87,7 @@ function buildWelcomeEmail({ planKey, amount, discounted = false, nextPaymentDat
 
   if (semestral) {
     paragraphs.push(summaryLines([
-      ['Plano', 'Semestral'],
+      ['Plano', nomeDoPlanoUnico(planKey).rotulo],
       ['Valor', valor],
       ['Pagamento', 'único, sem renovação automática'],
       ['Acesso até', formatDate(accessUntil)],
@@ -93,7 +104,7 @@ function buildWelcomeEmail({ planKey, amount, discounted = false, nextPaymentDat
   }
 
   return {
-    kind: semestral ? 'boas_vindas_semestral' : 'boas_vindas_mensal',
+    kind: semestral ? `boas_vindas_${nomeDoPlanoUnico(planKey).adjetivo}` : 'boas_vindas_mensal',
     subject: 'Seu Plano Profissional está ativo',
     html: buildEmailHtml({
       heading: 'Bem-vindo ao Plano Profissional 🎉',
@@ -213,16 +224,17 @@ function buildAccessPausedEmail({ accessEndedAt = null }) {
 }
 
 // 5. Semestral vence em 7 dias (não renova sozinho).
-function buildPlanEndingSoonEmail({ expiresAt = null }) {
+function buildPlanEndingSoonEmail({ expiresAt = null, planKey = 'semiannual' }) {
   const data = formatDate(expiresAt);
+  const { adjetivo } = nomeDoPlanoUnico(planKey);
 
   return {
     kind: 'semestral_vencendo',
-    subject: 'Seu plano semestral vence em 7 dias',
+    subject: `Seu plano ${adjetivo} vence em 7 dias`,
     html: buildEmailHtml({
-      heading: 'Seu plano semestral está terminando ⏳',
+      heading: `Seu plano ${adjetivo} está terminando ⏳`,
       paragraphs: [
-        `Seu <strong>Plano Profissional</strong> semestral vence${data ? ` em <strong>${data}</strong>` : ' em breve'}. Como o semestral é um pagamento único, ele não renova sozinho.`,
+        `Seu <strong>Plano Profissional</strong> ${adjetivo} vence${data ? ` em <strong>${data}</strong>` : ' em breve'}. Como o ${adjetivo} é um pagamento único, ele não renova sozinho.`,
         `Para continuar com ${RECURSOS}, renove antes do vencimento: os dias que ainda faltam não são perdidos.`,
       ],
       button: { label: 'Renovar o plano', url: getAppUrl() },
@@ -232,16 +244,17 @@ function buildPlanEndingSoonEmail({ expiresAt = null }) {
 }
 
 // 6. Semestral terminou sem renovação.
-function buildPlanExpiredEmail({ expiredAt = null }) {
+function buildPlanExpiredEmail({ expiredAt = null, planKey = 'semiannual' }) {
   const data = formatDate(expiredAt);
+  const { adjetivo } = nomeDoPlanoUnico(planKey);
 
   return {
     kind: 'semestral_terminou',
-    subject: 'Seu plano semestral terminou',
+    subject: `Seu plano ${adjetivo} terminou`,
     html: buildEmailHtml({
-      heading: 'Seu plano semestral terminou',
+      heading: `Seu plano ${adjetivo} terminou`,
       paragraphs: [
-        `Seu <strong>Plano Profissional</strong> semestral terminou${data ? ` em ${data}` : ''}, e sua conta voltou ao plano básico.`,
+        `Seu <strong>Plano Profissional</strong> ${adjetivo} terminou${data ? ` em ${data}` : ''}, e sua conta voltou ao plano básico.`,
         'A organização de anamneses continua gratuita e nada do que você criou foi perdido. Se quiser voltar a ter os recursos profissionais, é só renovar.',
       ],
       button: { label: 'Renovar o plano', url: getAppUrl() },

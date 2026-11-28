@@ -17,6 +17,7 @@ const {
   buildPlanEndingSoonEmail,
   buildPlanExpiredEmail,
 } = require('./billingEmails');
+const { isOneTimePlanKey } = require('../config/billingPlans');
 
 const DIA_MS = 24 * 60 * 60 * 1000;
 const AVISO_ANTES_MS = 7 * DIA_MS;
@@ -59,13 +60,26 @@ function decidePlanNotice({ profile, lastPayment = null, subscription = null, re
   const venceEmBreve = expira > agora && expira - agora <= AVISO_ANTES_MS;
   const venceuHaPouco = expira <= agora && agora - expira <= AVISO_DEPOIS_MS;
 
-  if (lastPayment?.plan_key === 'semiannual') {
+  // Semestral e anual: pagamento único, não renovam sozinhos. O nome do aviso
+  // (`semestral_*`) ficou do tempo em que só o semestral existia; `planKey`
+  // diz qual dos dois citar no e-mail.
+  if (isOneTimePlanKey(lastPayment?.plan_key)) {
+    const planKey = lastPayment.plan_key;
+
     if (venceEmBreve && !jaAvisado(CAMPO_SEMESTRAL_VENCENDO)) {
-      return { kind: 'semestral_vencendo', field: CAMPO_SEMESTRAL_VENCENDO };
+      return {
+        kind: 'semestral_vencendo',
+        field: CAMPO_SEMESTRAL_VENCENDO,
+        ...(planKey === 'semiannual' ? {} : { planKey }),
+      };
     }
 
     if (venceuHaPouco && !jaAvisado(CAMPO_SEMESTRAL_TERMINOU)) {
-      return { kind: 'semestral_terminou', field: CAMPO_SEMESTRAL_TERMINOU };
+      return {
+        kind: 'semestral_terminou',
+        field: CAMPO_SEMESTRAL_TERMINOU,
+        ...(planKey === 'semiannual' ? {} : { planKey }),
+      };
     }
 
     return null;
@@ -85,13 +99,13 @@ function decidePlanNotice({ profile, lastPayment = null, subscription = null, re
   return null;
 }
 
-function buildNoticeEmail(kind, profile) {
+function buildNoticeEmail(kind, profile, planKey = 'semiannual') {
   if (kind === 'semestral_vencendo') {
-    return buildPlanEndingSoonEmail({ expiresAt: profile.plan_expires_at });
+    return buildPlanEndingSoonEmail({ expiresAt: profile.plan_expires_at, planKey });
   }
 
   if (kind === 'semestral_terminou') {
-    return buildPlanExpiredEmail({ expiredAt: profile.plan_expires_at });
+    return buildPlanExpiredEmail({ expiredAt: profile.plan_expires_at, planKey });
   }
 
   return buildAccessPausedEmail({ accessEndedAt: profile.plan_expires_at });
@@ -228,7 +242,7 @@ async function runPlanNotices(now = new Date()) {
       await pause(INTERVALO_ENTRE_ENVIOS_MS);
     }
 
-    const email = buildNoticeEmail(decisao.kind, perfil);
+    const email = buildNoticeEmail(decisao.kind, perfil, decisao.planKey);
     const envio = await sendEmail({ to: perfil.email, subject: email.subject, html: email.html });
 
     if (envio.ok) {

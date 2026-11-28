@@ -7,10 +7,13 @@ const {
   DEFAULT_PLAN_KEY,
   getBillingPlan,
   getDiscountedPlanAmount,
+  isPlanOnSale,
   normalizeDiscountRate,
   normalizePlanKey,
+  planAllowsAffiliate,
 } = require('../config/billingPlans');
 const { resolveAffiliateForCheckout } = require('../services/affiliates');
+const { recordServerEvent } = require('../services/serverEvents');
 const {
   getActiveBillingSubscriptionByUserId,
   upsertBillingSubscription,
@@ -355,6 +358,22 @@ async function consumeCardRateLimits({ req, userId }) {
   return null;
 }
 
+// Medição da oferta do anual: o pagamento foi criado no Mercado Pago (Pix
+// gerado, cartão enviado ou página do Mercado Pago aberta). Gravado aqui, e não
+// no navegador, para valer também para quem recusou cookies — é a base do
+// checkout_abandonado. Mensal e semestral ficam como estavam.
+async function registrarCheckoutIniciado({ plan, userId, origem }) {
+  if (plan?.key !== 'annual') {
+    return;
+  }
+
+  await recordServerEvent({
+    eventName: 'checkout_iniciado',
+    userId,
+    metadata: { plan_key: plan.key, billing_kind: plan.billingKind, origem },
+  }).catch(() => null);
+}
+
 // Travas do semestral na página. Sem checagem de assinatura ativa: é
 // pagamento avulso, como no checkout do Mercado Pago.
 async function checkOnPagePaymentRequest({ req, userId, plan, input }) {
@@ -372,7 +391,7 @@ async function checkOnPagePaymentRequest({ req, userId, plan, input }) {
   if (plan.billingKind !== 'one_time') {
     return {
       statusCode: 400,
-      body: { success: false, error: 'Este pagamento vale só para o plano semestral.' },
+      body: { success: false, error: 'Este pagamento vale só para os planos semestral e anual.' },
     };
   }
 
@@ -486,6 +505,18 @@ module.exports = async function handler(req, res) {
 
     const body = req.body || {};
     const plan = getBillingPlan(normalizePlanKey(body.planKey || DEFAULT_PLAN_KEY));
+
+    // Oferta com prazo (plano anual): a trava é aqui, no relógio do servidor.
+    // Esconder o cartão na tela não basta. Pagamento já criado antes do prazo
+    // segue valendo: o webhook não olha esta data.
+    if (!isPlanOnSale(plan)) {
+      return res.status(410).json({
+        success: false,
+        code: 'OFFER_ENDED',
+        error: 'Esta oferta terminou. Os planos mensal e semestral continuam disponíveis.',
+      });
+    }
+
     const pagamentoComCartao = body.cardToken !== undefined && body.cardToken !== null;
     const cardTokenId = pagamentoComCartao ? normalizeCardToken(body.cardToken) : null;
     // Só nos pagamentos digitados na nossa página: no redirecionamento quem
@@ -524,12 +555,16 @@ module.exports = async function handler(req, res) {
     // A indicação salva na conta vale mais que o código do navegador. Chama
     // SEMPRE, não só quando vem código: a conta pode ter indicação mesmo sem
     // código no navegador (link aberto em outro dispositivo, vínculo manual).
-    const affiliate = await resolveAffiliateForCheckout({
-      affiliateCode: body.affiliateCode,
-      affiliateCodeSource: body.affiliateCodeSource,
-      buyerUserId: userId,
-      sourceUrl: body.sourceUrl,
-    }).catch(() => null);
+    // Plano sem indicação (anual): nem desconto, nem comissão, nem registro
+    // de checkout na conta do afiliado.
+    const affiliate = planAllowsAffiliate(plan)
+      ? await resolveAffiliateForCheckout({
+        affiliateCode: body.affiliateCode,
+        affiliateCodeSource: body.affiliateCodeSource,
+        buyerUserId: userId,
+        sourceUrl: body.sourceUrl,
+      }).catch(() => null)
+      : null;
 
     // Desconto sempre resolvido server-side a partir do afiliado registrado;
     // o cliente envia apenas o código. Sem afiliado ou desconto: preço cheio.
@@ -668,6 +703,8 @@ module.exports = async function handler(req, res) {
 
       const resposta = describeOrderResponse(pedido, { describeDecline: describeDeclineReason });
 
+      await registrarCheckoutIniciado({ plan, userId, origem: body.origem });
+
       if (resposta.statusCode === 422) {
         console.warn('checkout semestral: pagamento recusado', JSON.stringify({ detalhe: resposta.body.detalhe || null }));
       }
@@ -708,6 +745,8 @@ module.exports = async function handler(req, res) {
       'mercado pago preference',
     );
     const checkoutUrl = getInitPointOrThrow(providerResponse, userId, 'mercado pago preference');
+
+    await registrarCheckoutIniciado({ plan, userId, origem: body.origem });
 
     return res.status(200).json({
       success: true,

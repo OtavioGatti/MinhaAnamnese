@@ -21,6 +21,17 @@ const ALLOWED_EVENTS = new Set([
   // "Assinar") e escolher o plano (upgrade_click).
   'planos_abertos',
   'upgrade_click',
+  // Oferta do plano anual (Black Friday 2026): a oferta apareceu, o botão foi
+  // clicado, o link direto abriu o pagamento, o cronômetro foi clicado e o que
+  // o cadastro vindo da campanha escolheu. `checkout_iniciado`,
+  // `checkout_abandonado` e `pagamento_aprovado` NÃO vêm do navegador: quem
+  // grava é o servidor (services/serverEvents.js), sem depender de cookie.
+  'oferta_anual_exibida',
+  'oferta_anual_click',
+  'oferta_checkout_direto_aberto',
+  'cronometro_click',
+  'cadastro_campanha_pagou_direto',
+  'cadastro_campanha_testar_antes',
   // Cartas e documentos
   'carta_gerada',
   'carta_copiada',
@@ -113,6 +124,11 @@ function sanitizeMetadata(metadata) {
     // esses eventos carregam — `has_exact_guide` já dá o sinal útil.
     'slug',
     'origin',
+    // Por onde a pessoa chegou à oferta (email, whatsapp, barra, cartao,
+    // bloqueio, post) e em que lugar da tela clicou no cronômetro. Listas
+    // fechadas no frontend; nunca dado pessoal.
+    'origem',
+    'local',
     'maneuver',
     'exam',
     // Código do afiliado que trouxe a visita

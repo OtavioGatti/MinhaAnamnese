@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { loadMercadoPagoSdk, loadMercadoPagoSecurity } from '../lib/cardCheckout';
 import CheckoutOutcome from './CheckoutOutcome';
+import OfferCountdown from './OfferCountdown';
 
 const CONTAINER_ID = 'semiannual-checkout-brick';
 
@@ -44,7 +45,17 @@ function SemiannualCheckoutModal({
   onRestart,
   accessUntil = null,
   metodo = null,
+  // Semestral ou anual: o mesmo formulário serve aos dois.
+  plan = null,
+  // Oferta do anual: cronômetro acima do pagamento.
+  offer = null,
+  // Depois de pago: leva direto para a área de anamnese.
+  onGoToApp = null,
 }) {
+  const anual = plan?.key === 'annual';
+  const nomeDoPlano = anual ? 'Plano anual — única vez' : 'Plano Profissional Semestral';
+  const tituloDoPlano = anual ? 'Plano anual' : 'Plano semestral';
+  const periodoDoPlano = anual ? '12 meses' : '6 meses';
   const controllerRef = useRef(null);
   const codigoPixRef = useRef(null);
   // O Brick guarda o callback da hora em que foi criado.
@@ -161,12 +172,18 @@ function SemiannualCheckoutModal({
 
   const temDesconto = Number(listPrice) > Number(amount);
 
+  // Pix direto, sem passar pelo formulário do Mercado Pago: o servidor só
+  // precisa saber que o meio é Pix (valor e plano são definidos lá).
+  const pagarComPix = () => {
+    onSubmitRef.current({ selectedPaymentMethod: 'bank_transfer', formData: { payment_method_id: 'pix' } });
+  };
+
   const resultados = {
     confirmado: {
       tom: 'sucesso',
       titulo: 'Pagamento confirmado!',
       // Espaço que não quebra: "meses" sozinho na segunda linha fica feio.
-      subtitulo: 'Seu acesso profissional está liberado por 6 meses.',
+      subtitulo: `Seu acesso profissional está liberado por ${periodoDoPlano}.`,
       detalhes: [
         { rotulo: 'Valor pago', valor: formatCurrencyBRL(amount) },
         { rotulo: 'Forma de pagamento', valor: metodo === 'pix' ? 'Pix' : metodo === 'cartao' ? 'Cartão de crédito à vista' : '' },
@@ -174,8 +191,8 @@ function SemiannualCheckoutModal({
         { rotulo: 'Renovação', valor: 'Não renova sozinho' },
       ],
       nota: email ? `Enviamos a confirmação para ${email}.` : '',
-      acaoPrincipal: 'Começar a usar',
-      onAcaoPrincipal: onClose,
+      acaoPrincipal: anual ? 'Ir para a anamnese' : 'Começar a usar',
+      onAcaoPrincipal: anual && onGoToApp ? onGoToApp : onClose,
     },
     em_analise: {
       tom: 'aguardando',
@@ -211,7 +228,7 @@ function SemiannualCheckoutModal({
           <CheckoutOutcome
             {...resultado}
             tituloId="semiannual-checkout-title"
-            plano="Plano Profissional Semestral"
+            plano={nomeDoPlano}
             onClose={onClose}
           />
         </div>
@@ -230,13 +247,13 @@ function SemiannualCheckoutModal({
       >
         <div className="app-modal-header">
           <div>
-            <span className="workspace-kicker">Plano Profissional Semestral</span>
-            <h2 id="semiannual-checkout-title">{stage === 'pix' ? 'Pague com Pix' : 'Plano semestral'}</h2>
+            <span className="workspace-kicker">{nomeDoPlano}</span>
+            <h2 id="semiannual-checkout-title">{stage === 'pix' ? 'Pague com Pix' : tituloDoPlano}</h2>
             {mostraFormulario ? (
               <p>
                 {temDesconto ? <s className="card-checkout-list-price">{formatCurrencyBRL(listPrice)}</s> : null}
                 {' '}
-                <strong>{formatCurrencyBRL(amount)}</strong> à vista, por 6 meses de acesso. Pagamento único, sem
+                <strong>{formatCurrencyBRL(amount)}</strong> à vista, por {periodoDoPlano} de acesso. Pagamento único, sem
                 renovação automática.
               </p>
             ) : null}
@@ -307,6 +324,32 @@ function SemiannualCheckoutModal({
                 <button type="button" className="btn btn-primario" onClick={() => onFallback()}>
                   Pagar pela página do Mercado Pago
                 </button>
+              </div>
+            ) : null}
+
+            {anual && offer?.open ? (
+              <p className="card-checkout-offer-deadline" role="status">
+                Esse preço acaba em <OfferCountdown offer={offer} />
+              </p>
+            ) : null}
+
+            {/* Anual: Pix em destaque, antes do formulário. O cartão continua logo abaixo. */}
+            {anual && !falhaAoCarregar ? (
+              <div className="card-checkout-pix-first">
+                <button
+                  type="button"
+                  className="btn btn-primario"
+                  onClick={pagarComPix}
+                  disabled={stage === 'enviando'}
+                >
+                  {stage === 'enviando' ? 'Gerando o Pix...' : `Pagar ${formatCurrencyBRL(amount)} com Pix`}
+                </button>
+                <p className="card-checkout-footnote">
+                  Ao continuar, você concorda com os{' '}
+                  <a href="/termos" target="_blank" rel="noreferrer">Termos de uso</a>, que trazem as condições de
+                  cancelamento e arrependimento.
+                </p>
+                <span className="card-checkout-divider">ou pague com cartão de crédito</span>
               </div>
             ) : null}
 

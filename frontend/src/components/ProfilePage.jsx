@@ -183,6 +183,7 @@ function isPlanExpiringSoon(value, thresholdInDays = 5) {
 const PLAN_KEY_LABELS = {
   monthly: 'Plano mensal',
   semiannual: 'Plano semestral',
+  annual: 'Plano anual',
 };
 
 const CONTEXTUAL_TAB_OPTIONS = [

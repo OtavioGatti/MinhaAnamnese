@@ -2,6 +2,9 @@ const PLAN_CURRENCY = 'BRL';
 const COMMISSION_RATE = 0.3;
 const MAX_AFFILIATE_DISCOUNT_RATE = 0.5;
 const AMOUNT_EPSILON = 0.0001;
+// Fim da oferta do plano anual (Black Friday 2026), horário de Brasília. Único
+// lugar do servidor com essa data; o frontend espelha em src/billingPlans.js.
+const ANNUAL_OFFER_ENDS_AT = '2026-11-30T23:59:59-03:00';
 
 const BILLING_PLANS = {
   monthly: {
@@ -25,7 +28,55 @@ const BILLING_PLANS = {
     days: 180,
     currencyId: PLAN_CURRENCY,
   },
+  // Oferta de Black Friday 2026 (pedido do dono em 27/11/2026): pagamento
+  // único, como o semestral — mesma página (Orders API), cartão à vista ou Pix.
+  // - `saleEndsAt`: depois disso o checkout recusa criar pagamento novo. O
+  //   webhook NÃO olha o prazo: Pix gerado antes e pago depois é aceito.
+  // - `affiliateEligible: false`: preço sempre cheio (sem desconto de
+  //   indicação) e sem comissão.
+  annual: {
+    key: 'annual',
+    title: 'Minha Anamnese — plano anual',
+    reason: 'Minha Anamnese - Plano Profissional Anual',
+    product: 'professional_plan_annual',
+    billingKind: 'one_time',
+    price: 149.9,
+    days: 365,
+    currencyId: PLAN_CURRENCY,
+    saleEndsAt: ANNUAL_OFFER_ENDS_AT,
+    affiliateEligible: false,
+  },
 };
+
+// Plano ainda à venda? Sem `saleEndsAt` (mensal, semestral), sempre.
+function isPlanOnSale(plan, now = new Date()) {
+  if (!plan) {
+    return false;
+  }
+
+  if (!plan.saleEndsAt) {
+    return true;
+  }
+
+  const fim = new Date(plan.saleEndsAt).getTime();
+  const agora = now instanceof Date ? now.getTime() : new Date(now).getTime();
+
+  return Number.isFinite(fim) && Number.isFinite(agora) && agora <= fim;
+}
+
+// Plano que aceita desconto de indicação e gera comissão.
+function planAllowsAffiliate(plan) {
+  return Boolean(plan) && plan.affiliateEligible !== false;
+}
+
+// Planos de pagamento único vendidos na nossa página (não renovam sozinhos).
+const ONE_TIME_PLAN_KEYS = Object.values(BILLING_PLANS)
+  .filter((plan) => plan.billingKind === 'one_time')
+  .map((plan) => plan.key);
+
+function isOneTimePlanKey(value) {
+  return ONE_TIME_PLAN_KEYS.includes(String(value || '').trim().toLowerCase());
+}
 
 const LEGACY_BILLING_PLANS = {
   legacy_monthly_v1: {
@@ -113,6 +164,12 @@ function getDiscountedPlanAmount(plan, discountRate) {
     return null;
   }
 
+  // Plano sem desconto de indicação (anual): preço cheio, sempre. Como
+  // checkout e webhook passam por aqui, o valor aceito também é só o cheio.
+  if (!planAllowsAffiliate(plan)) {
+    return plan.price;
+  }
+
   const normalizedRate = normalizeDiscountRate(discountRate);
 
   if (normalizedRate === 0) {
@@ -131,6 +188,10 @@ function getExpectedChargeAmounts(plan, { affiliateDiscountRate = 0, metadataDis
   }
 
   const amounts = new Set([plan.price]);
+
+  if (!planAllowsAffiliate(plan)) {
+    return [...amounts];
+  }
 
   for (const rate of [affiliateDiscountRate, metadataDiscountRate]) {
     const discounted = getDiscountedPlanAmount(plan, rate);
@@ -173,12 +234,17 @@ function calculateCommissionAmount(amount, rate = COMMISSION_RATE) {
 }
 
 module.exports = {
+  ANNUAL_OFFER_ENDS_AT,
   BILLING_PLANS,
   COMMISSION_RATE,
   DEFAULT_PLAN_KEY,
   LEGACY_BILLING_PLANS,
   MAX_AFFILIATE_DISCOUNT_RATE,
+  ONE_TIME_PLAN_KEYS,
   PLAN_CURRENCY,
+  isOneTimePlanKey,
+  isPlanOnSale,
+  planAllowsAffiliate,
   calculateCommissionAmount,
   getBillingPlan,
   getBillingPlanByAmount,

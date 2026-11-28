@@ -6549,6 +6549,190 @@ html.has-cookie-banner .plan-comparison-modal {
   gap: 0.9rem;
 }
 
+/* Oferta do plano anual: cartão inteiro acima do mensal e do semestral. */
+.plan-comparison-annual {
+  margin-bottom: 0.9rem;
+}
+
+.plan-comparison-annual-deadline {
+  font-weight: 600;
+}
+
+/* --- Oferta do plano anual (Black Friday 2026) --------------------------- */
+
+/* Cronômetro: números de largura fixa, para não "dançar" a cada segundo. */
+.offer-countdown {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+button.offer-countdown {
+  padding: 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+/* Barra fixa no topo da área logada. Fica abaixo das janelas (modais). */
+.offer-bar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-bottom: 0.75rem;
+  padding: 0.7rem 1rem;
+  background: #1e3a8a;
+  border-radius: 0 0 14px 14px;
+  color: #fff;
+  font-size: 0.95rem;
+}
+
+.offer-bar p {
+  margin: 0;
+  flex: 1 1 260px;
+}
+
+.offer-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.offer-bar .btn-primario {
+  background: #fff;
+  color: #1e3a8a;
+}
+
+.offer-bar-toggle {
+  padding: 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  font-size: 0.85rem;
+  text-decoration: underline;
+  cursor: pointer;
+  opacity: 0.85;
+}
+
+.offer-bar-collapsed {
+  padding: 0.35rem 1rem;
+  font-size: 0.85rem;
+}
+
+/* Últimas 24 horas: a barra muda de cor. */
+.offer-bar-last-day {
+  background: #b91c1c;
+}
+
+.offer-bar-last-day .btn-primario {
+  color: #b91c1c;
+}
+
+/* Cartão do anual no quadro de planos. */
+.plan-comparison-reference {
+  font-size: 0.85rem;
+}
+
+.plan-comparison-annual-countdown {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.plan-comparison-footnote {
+  margin: 0;
+  font-size: 0.8rem;
+  opacity: 0.8;
+}
+
+/* Oferta dentro do cartão de teste vencido / recurso bloqueado. */
+.offer-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin: 0.6rem 0;
+  padding: 0.7rem 0.9rem;
+  background: rgba(239, 246, 255, 0.95);
+  border: 1px solid rgba(147, 197, 253, 0.9);
+  border-radius: 12px;
+  color: #1e3a8a;
+  font-size: 0.92rem;
+}
+
+.offer-inline p {
+  margin: 0;
+  flex: 1 1 220px;
+}
+
+/* Tela da oferta para o cadastro vindo do link. */
+.offer-welcome-modal {
+  display: grid;
+  justify-items: center;
+  gap: 0.6rem;
+  max-width: 460px;
+  text-align: center;
+}
+
+.offer-welcome-modal h2,
+.offer-welcome-modal p {
+  margin: 0;
+}
+
+.offer-welcome-countdown {
+  font-size: 1.5rem;
+}
+
+.offer-welcome-primary {
+  width: 100%;
+  margin-top: 0.4rem;
+}
+
+.offer-welcome-secondary {
+  padding: 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  font-size: 0.85rem;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.offer-welcome-note {
+  font-size: 0.8rem;
+  opacity: 0.8;
+}
+
+/* Tela de pagamento do anual: prazo, Pix primeiro, depois o cartão. */
+.card-checkout-offer-deadline {
+  margin: 0 0 0.6rem;
+  text-align: center;
+}
+
+.card-checkout-pix-first {
+  display: grid;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.card-checkout-divider {
+  font-size: 0.85rem;
+  text-align: center;
+  opacity: 0.75;
+}
+
 .plan-comparison-column {
   display: grid;
   gap: 0.7rem;

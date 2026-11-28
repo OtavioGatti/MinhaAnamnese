@@ -15,13 +15,57 @@
 // pedido, confere que é desta aplicação e reconstrói o metadata — o resto do
 // fluxo (Pro, comissão, e-mail) segue igual ao do Checkout Pro.
 
-const { getBillingPlan } = require('../config/billingPlans');
+const {
+  BILLING_PLANS,
+  ONE_TIME_PLAN_KEYS,
+  getBillingPlan,
+  getDiscountedPlanAmount,
+  planAllowsAffiliate,
+} = require('../config/billingPlans');
 const { isValidUserId } = require('../utils/idValidation');
 
 const ORDERS_URL = 'https://api.mercadopago.com/v1/orders';
 const PAYMENTS_SEARCH_URL = 'https://api.mercadopago.com/v1/payments/search';
-// Só o semestral é vendido por esta aplicação.
+// Esta aplicação vende os planos de pagamento único (semestral e anual). O
+// semestral é o padrão para pedido antigo, de quando só ele existia.
 const PLANO_DOS_PEDIDOS = 'semiannual';
+const VALOR_EPSILON = 0.005;
+
+/**
+ * De qual plano é o pedido. A Orders API não guarda metadata, então são duas
+ * pistas, nesta ordem:
+ *  1. a descrição, que o checkout grava com o título do plano;
+ *  2. o valor total, comparado ao preço de cada plano com o desconto do
+ *     afiliado da conta.
+ * Sem pista nenhuma: semestral (o único plano dos pedidos antigos). Se a
+ * escolha estiver errada o webhook recusa o valor, em vez de liberar dias a mais.
+ */
+function resolveOrderPlan(order, affiliate = null) {
+  const planos = ONE_TIME_PLAN_KEYS.map((key) => BILLING_PLANS[key]);
+  const descricao = String(order?.description || '').trim().toLowerCase();
+  const pelaDescricao = descricao
+    ? planos.find((plan) => plan.title.toLowerCase() === descricao)
+    : null;
+
+  if (pelaDescricao) {
+    return pelaDescricao;
+  }
+
+  const total = Number(order?.total_amount);
+
+  if (Number.isFinite(total)) {
+    const peloValor = planos.filter((plan) => [0, affiliate?.discount_rate]
+      .map((rate) => getDiscountedPlanAmount(plan, rate))
+      .some((valor) => valor != null && Math.abs(valor - total) < VALOR_EPSILON));
+
+    // Dois planos com o mesmo valor seria ambíguo: não adivinha.
+    if (peloValor.length === 1) {
+      return peloValor[0];
+    }
+  }
+
+  return getBillingPlan(PLANO_DOS_PEDIDOS);
+}
 const VALIDADE_DO_PIX = 'PT30M';
 
 function getOrdersAccessToken() {
@@ -234,8 +278,11 @@ function buildOrderMetadata({ order, affiliate = null }) {
     return null;
   }
 
-  const plan = getBillingPlan(PLANO_DOS_PEDIDOS);
-  const discountRate = Number(affiliate?.discount_rate) || 0;
+  const plan = resolveOrderPlan(order, affiliate);
+  // Plano sem indicação (anual): o pagamento segue sem afiliado, para o
+  // webhook não aplicar desconto nem criar comissão.
+  const afiliadoDoPlano = planAllowsAffiliate(plan) ? affiliate : null;
+  const discountRate = Number(afiliadoDoPlano?.discount_rate) || 0;
 
   return {
     userId,
@@ -245,8 +292,8 @@ function buildOrderMetadata({ order, affiliate = null }) {
     plan_key: plan.key,
     plan_days: plan.days,
     billing_kind: plan.billingKind,
-    affiliate_id: affiliate?.id || null,
-    affiliate_code: affiliate?.code || null,
+    affiliate_id: afiliadoDoPlano?.id || null,
+    affiliate_code: afiliadoDoPlano?.code || null,
     discount_rate: discountRate > 0 ? discountRate : null,
     list_price: plan.price,
     checkout_na_pagina: true,
@@ -338,6 +385,7 @@ async function findOrderPaymentId(order, { tentativas = 3, esperaMs = 1500 } = {
 
 module.exports = {
   PLANO_DOS_PEDIDOS,
+  resolveOrderPlan,
   buildOrderMetadata,
   buildOrderPayload,
   createOrder,
