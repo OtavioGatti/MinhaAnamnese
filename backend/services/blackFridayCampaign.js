@@ -48,7 +48,9 @@ const CONTAS_DE_TESTE = /^\s*(lucas|enrico)(\s|$)/i;
 // `naoAntesDe`: horário combinado de cada envio. Chamada adiantada não envia.
 const ENVIOS = {
   '1a': { grupo: 'a', utm: 'bf26_1a', naoAntesDe: '2026-11-28T09:00:00-03:00' },
-  '1b': { grupo: 'b', utm: 'bf26_1b', naoAntesDe: '2026-11-28T09:00:00-03:00' },
+  // 1B no domingo: com o teto de 90 por dia, o sábado é do 1A (decisão do
+  // dono em 27/11: priorizar os mais quentes).
+  '1b': { grupo: 'b', utm: 'bf26_1b', naoAntesDe: '2026-11-29T09:00:00-03:00' },
   pessoal: { grupo: 'quente', utm: 'bf26_pessoal', naoAntesDe: '2026-11-28T15:00:00-03:00' },
   2: { grupo: 'ab', utm: 'bf26_2', naoAntesDe: '2026-11-30T08:00:00-03:00' },
   3: { grupo: 'ab', utm: 'bf26_3', naoAntesDe: '2026-11-30T20:00:00-03:00' },
@@ -343,14 +345,29 @@ function selectRecipients({ profiles = [], organizou = new Set(), abriuPlanos = 
       && !afiliados.has(profile.id)
       && !CONTAS_DE_TESTE.test(String(profile.display_name || ''));
   });
-  const a = base.filter((profile) => organizou.has(profile.id));
-  const b = base.filter((profile) => !organizou.has(profile.id));
-  const quente = base.filter((profile) => {
+  const ehQuente = (profile) => {
     const visto = new Date(profile.last_seen_at || '').getTime();
     return (Number.isFinite(visto) && visto >= haTrintaDias) || abriuPlanos.has(profile.id);
-  });
+  };
+  // Do mais quente para o mais frio. Com o teto diário, quem fica para depois
+  // (ou de fora) é sempre a ponta fria da lista: primeiro a lista quente,
+  // depois quem entrou por último no site, depois o teste que venceu há menos
+  // tempo. O id desempata, para a ordem ser sempre a mesma.
+  const tempo = (value) => {
+    const marca = new Date(value || '').getTime();
+    return Number.isFinite(marca) ? marca : 0;
+  };
+  const ordenada = [...base].sort((x, y) => (
+    (Number(ehQuente(y)) - Number(ehQuente(x)))
+    || (tempo(y.last_seen_at) - tempo(x.last_seen_at))
+    || (tempo(y.plan_expires_at) - tempo(x.plan_expires_at))
+    || String(x.id).localeCompare(String(y.id))
+  ));
+  const a = ordenada.filter((profile) => organizou.has(profile.id));
+  const b = ordenada.filter((profile) => !organizou.has(profile.id));
+  const quente = ordenada.filter(ehQuente);
 
-  return { a, b, ab: base, quente };
+  return { a, b, ab: ordenada, quente };
 }
 
 async function supabaseGet(path) {

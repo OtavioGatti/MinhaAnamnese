@@ -224,10 +224,12 @@ test('listas: teste vencido, com e-mail, sem descadastro, fora cortesia e contas
 test('janela de envio: não antes do horário combinado, só das 8h às 21h, só com a oferta aberta', () => {
   const em = (iso) => new Date(iso);
 
-  // 1A e 1B: sábado 28/11, a partir das 9h.
+  // 1A: sábado 28/11, a partir das 9h. 1B: domingo 29/11, a partir das 9h
+  // (teto de 90 por dia: o sábado é do 1A).
   assert.equal(getSendBlock('1a', em('2026-11-28T08:59:00-03:00')), 'antes_do_horario_combinado');
   assert.equal(getSendBlock('1a', em('2026-11-28T09:00:00-03:00')), null);
-  assert.equal(getSendBlock('1b', em('2026-11-28T20:59:00-03:00')), null);
+  assert.equal(getSendBlock('1b', em('2026-11-28T20:59:00-03:00')), 'antes_do_horario_combinado');
+  assert.equal(getSendBlock('1b', em('2026-11-29T09:00:00-03:00')), null);
   // Atrasou: não manda de madrugada, mas pode no dia seguinte a partir das 8h.
   assert.equal(getSendBlock('1a', em('2026-11-28T21:00:00-03:00')), 'fora_do_horario_permitido');
   assert.equal(getSendBlock('1a', em('2026-11-29T03:00:00-03:00')), 'fora_do_horario_permitido');
@@ -269,6 +271,29 @@ test('envio: simulação por padrão, reserva antes de mandar, um destinatário 
   assert.doesNotMatch(servico, /<img|pixel|track/i);
   // Nenhuma lista de e-mails no código.
   assert.doesNotMatch(servico + rota, /[a-z0-9._-]+@(gmail|hotmail|outlook|yahoo)\.com(?!')/i);
+});
+
+test('cada lista sai do mais quente para o mais frio, sempre na mesma ordem', () => {
+  const agora = new Date('2026-11-28T12:00:00Z');
+  const ha = (dias) => new Date(agora.getTime() - dias * 86400000).toISOString();
+  const perfil = (id, extra = {}) => ({
+    id, email: `${id}@x.com`, display_name: '', current_plan: 'pro', access_source: 'trial', plan_expires_at: ha(70), last_seen_at: null, marketing_email_opt_out_at: null, ...extra,
+  });
+  const profiles = [
+    perfil('frio-antigo', { plan_expires_at: ha(90) }),
+    perfil('frio-recente', { plan_expires_at: ha(35) }),
+    perfil('visto-ha-20', { last_seen_at: ha(20) }),
+    perfil('visto-ontem', { last_seen_at: ha(1) }),
+    perfil('abriu-planos', { last_seen_at: ha(50) }),
+    perfil('visto-ha-45', { last_seen_at: ha(45) }),
+  ];
+  const args = { profiles, organizou: new Set(), abriuPlanos: new Set(['abriu-planos']), now: agora };
+  const ordem = selectRecipients(args).ab.map((p) => p.id);
+
+  assert.deepEqual(ordem, ['visto-ontem', 'visto-ha-20', 'abriu-planos', 'visto-ha-45', 'frio-recente', 'frio-antigo']);
+  assert.deepEqual(selectRecipients(args).quente.map((p) => p.id), ['visto-ontem', 'visto-ha-20', 'abriu-planos']);
+  // Mesma entrada em outra ordem, mesma saída: rodar de novo não embaralha quem fica de fora.
+  assert.deepEqual(selectRecipients({ ...args, profiles: [...profiles].reverse() }).ab.map((p) => p.id), ordem);
 });
 
 test('o envio lê o cadastro de afiliados e falha inteiro se não conseguir', () => {
