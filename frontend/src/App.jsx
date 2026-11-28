@@ -71,9 +71,10 @@ import LegalDocumentPage, { LEGAL_DOCUMENT_VERSION } from './components/LegalDoc
 import WelcomeOnboardingModal from './components/WelcomeOnboardingModal';
 import AnnualOfferBar from './components/AnnualOfferBar';
 import AnnualOfferInline from './components/AnnualOfferInline';
+import AnnualOfferLanding from './components/AnnualOfferLanding';
 import AnnualOfferWelcome from './components/AnnualOfferWelcome';
 import { normalizeOfferOrigin, offerOriginFromSearch, useAnnualOffer } from './lib/annualOffer';
-import { BILLING_PLANS, ONE_TIME_PLAN_KEYS, DEFAULT_PLAN_KEY, PRO_PLAN_PERIOD_COPY, PRO_PLAN_PRICE_COPY } from './billingPlans';
+import { BILLING_PLANS, isAnnualOfferOpen, ONE_TIME_PLAN_KEYS, DEFAULT_PLAN_KEY, PRO_PLAN_PERIOD_COPY, PRO_PLAN_PRICE_COPY } from './billingPlans';
 import { describeTrialUsage, summarizeTrialUsage } from './lib/proOffer';
 import { guides } from './data/guides';
 import { supabase, consumeSignupConfirmationIntent } from './lib/supabaseClient';
@@ -359,6 +360,146 @@ function clearCampaignSignupMarker() {
     localStorage.removeItem(ANNUAL_CAMPAIGN_SIGNUP_KEY);
   } catch {
     // nada a limpar
+  }
+}
+
+// Tela da oferta para quem chega pelo link SEM sessão (anúncio, e-mail,
+// WhatsApp). O botão escolhido vira uma intenção guardada no navegador:
+// - 'comprar': depois do cadastro (ou do login), o pagamento do anual abre
+//   direto, sem a tela de boas-vindas no meio;
+// - 'testar': cadastro normal, com as boas-vindas do teste de 7 dias.
+// Guarda só a intenção e as utm do link (nunca dado pessoal). Vale até o fim
+// da oferta; depois é ignorada.
+const ANNUAL_LANDING_INTENT_KEY = 'minha-anamnese-oferta-anual-2026-intencao';
+const UTM_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'];
+
+// utm vinda da URL: só letras, números, _ . - (sem espaço nem @), 60 caracteres.
+function cleanUtmValue(value) {
+  const texto = String(value || '').trim().toLowerCase().slice(0, 60);
+  return /^[a-z0-9_.-]+$/.test(texto) ? texto : null;
+}
+
+function readUtmParams(search = window.location.search) {
+  const params = new URLSearchParams(search);
+  const utm = {};
+
+  UTM_KEYS.forEach((key) => {
+    const value = cleanUtmValue(params.get(key));
+
+    if (value) {
+      utm[key] = value;
+    }
+  });
+
+  return utm;
+}
+
+function readAnnualLandingIntent() {
+  if (!isAnnualOfferOpen()) {
+    return null;
+  }
+
+  try {
+    const salvo = JSON.parse(localStorage.getItem(ANNUAL_LANDING_INTENT_KEY) || 'null');
+    return salvo && (salvo.intencao === 'comprar' || salvo.intencao === 'testar') ? salvo : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveAnnualLandingIntent(intencao, utm = {}) {
+  try {
+    localStorage.setItem(ANNUAL_LANDING_INTENT_KEY, JSON.stringify({ intencao, utm }));
+  } catch {
+    // Sem storage, o link de confirmação ainda traz o destino e as utm.
+  }
+}
+
+function clearAnnualLandingIntent() {
+  try {
+    localStorage.removeItem(ANNUAL_LANDING_INTENT_KEY);
+  } catch {
+    // nada a limpar
+  }
+}
+
+// Destino do link de confirmação do e-mail para quem escolheu "Criar conta e
+// garantir meu ano": volta ao /assinar/anual com as mesmas utm. Fora disso,
+// a raiz do site, como sempre foi.
+function buildSignupRedirectUrl() {
+  const intencao = readAnnualLandingIntent();
+
+  if (intencao?.intencao !== 'comprar') {
+    return window.location.origin;
+  }
+
+  const params = new URLSearchParams({ ...readUtmParams(), ...(intencao.utm || {}), intencao: 'comprar' });
+  const query = params.toString();
+  return `${window.location.origin}${ANNUAL_DIRECT_PATH}${query ? `?${query}` : ''}`;
+}
+
+// Escolheu pagar direto na tela da oferta: pela intenção guardada neste
+// navegador ou pelo `intencao=comprar` do link de confirmação (aberto em outro
+// aparelho, sem a intenção guardada).
+function wantsAnnualDirectBuy() {
+  if (readAnnualLandingIntent()?.intencao === 'comprar') {
+    return true;
+  }
+
+  return isAnnualDirectLink() && new URLSearchParams(window.location.search).get('intencao') === 'comprar';
+}
+
+function getDeviceKind() {
+  const mobileHint = navigator.userAgentData?.mobile;
+
+  if (typeof mobileHint === 'boolean') {
+    return mobileHint ? 'celular' : 'computador';
+  }
+
+  return /Mobi|Android|iPhone|iPod/i.test(navigator.userAgent || '') ? 'celular' : 'computador';
+}
+
+function createEphemeralId() {
+  if (window.crypto?.randomUUID) {
+    return window.crypto.randomUUID();
+  }
+
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = Math.floor(Math.random() * 16);
+    return (c === 'x' ? r : ((r % 4) + 8)).toString(16);
+  });
+}
+
+// Medição própria da tela da oferta, sem cookie e sem depender do aceite:
+// nenhum identificador guardado (o id muda a cada carga de página, só porque a
+// API exige um), nenhum dado pessoal, só utm do link e celular/computador.
+const offerLandingLoadId = createEphemeralId();
+
+function trackOfferLandingEvent(eventName) {
+  if (window.location.hostname === 'localhost') {
+    return;
+  }
+
+  const utm = readUtmParams();
+
+  try {
+    fetch(`${API_BASE_URL}/analytics`, {
+      method: 'POST',
+      keepalive: true,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        eventName,
+        metadata: {
+          session_id: offerLandingLoadId,
+          utm_source: utm.utm_source || null,
+          utm_medium: utm.utm_medium || null,
+          utm_campaign: utm.utm_campaign || null,
+          dispositivo: getDeviceKind(),
+        },
+      }),
+    }).catch(() => null);
+  } catch {
+    // medição nunca atrapalha a tela
   }
 }
 
@@ -1165,11 +1306,23 @@ function App() {
   // - origem (email, whatsapp, post, ou o lugar da tela): só para a medição.
   //   A do link vale mais que a do lugar clicado.
   const annualOffer = useAnnualOffer();
-  const pendingAnnualDirectRef = useRef(isAnnualDirectLink());
+  // Quem escolheu "Criar conta e garantir meu ano" e voltou da confirmação do
+  // e-mail em outra página (o Auth pode cair na raiz) continua indo ao
+  // pagamento: a intenção guardada vale como o link direto.
+  const pendingAnnualDirectRef = useRef(isAnnualDirectLink() || wantsAnnualDirectBuy());
   const pendingPlansLinkRef = useRef(isPlansLink());
   const annualLinkOriginRef = useRef(
-    isAnnualDirectLink() || isPlansLink() ? offerOriginFromSearch(window.location.search) : null,
+    isAnnualDirectLink() || isPlansLink()
+      ? offerOriginFromSearch(window.location.search)
+      : (wantsAnnualDirectBuy() ? offerOriginFromSearch(`?${new URLSearchParams(readAnnualLandingIntent()?.utm || {})}`) : null),
   );
+  // Tela da oferta para quem chega pelo link sem sessão.
+  const [annualLandingOpen, setAnnualLandingOpen] = useState(false);
+  const annualLandingChoiceRef = useRef(false);
+  const annualLandingVisitTrackedRef = useRef(false);
+  // O pagamento do anual já foi aberto direto nesta carga: as boas-vindas não
+  // aparecem por cima.
+  const annualDirectCheckoutOpenedRef = useRef(false);
   const annualOfferOriginRef = useRef(annualLinkOriginRef.current);
   // Tela da oferta para o cadastro novo vindo do link, antes das boas-vindas.
   const [annualWelcomeOpen, setAnnualWelcomeOpen] = useState(false);
@@ -1999,6 +2152,15 @@ function App() {
       return;
     }
 
+    // Escolheu "Criar conta e garantir meu ano" (ou "Entrar") na tela da
+    // oferta: quem abre o pagamento é o efeito do link direto, sem as
+    // boas-vindas nem a tela da oferta de novo no meio.
+    if (annualOffer.open && (annualDirectCheckoutOpenedRef.current || wantsAnnualDirectBuy())) {
+      setWelcomeOnboardingOpen(false);
+      setAnnualWelcomeOpen(false);
+      return;
+    }
+
     // Cadastro novo vindo do link da campanha: primeiro a tela da oferta. As
     // boas-vindas vêm depois, se a pessoa escolher testar antes.
     if (annualOffer.open && readCampaignSignupMarker() !== null) {
@@ -2810,14 +2972,38 @@ function App() {
     }
 
     if (!user?.id) {
-      if (pendingAnnualDirectRef.current && annualOffer.open) {
-        saveCampaignSignupMarker(annualLinkOriginRef.current);
+      // Só a intenção guardada (fora do link): espera a sessão, sem abrir
+      // formulário nenhum por cima da página.
+      if (!isAnnualDirectLink() && !isPlansLink()) {
+        return;
       }
 
+      // Visita sem sessão ao link: medida sempre, com ou sem oferta no ar.
+      if (isAnnualDirectLink() && !annualLandingVisitTrackedRef.current) {
+        annualLandingVisitTrackedRef.current = true;
+        trackOfferLandingEvent('oferta_landing_visita');
+      }
+
+      if (pendingAnnualDirectRef.current && annualOffer.open) {
+        saveCampaignSignupMarker(annualLinkOriginRef.current);
+
+        // Primeiro a oferta, antes de qualquer formulário. Depois que a pessoa
+        // escolhe, quem abre o cadastro ou o login é o botão.
+        if (!annualLandingChoiceRef.current) {
+          setAuthPanelAberto(false);
+          setAnnualLandingOpen(true);
+        }
+
+        return;
+      }
+
+      setAnnualLandingOpen(false);
       setAuthPanelAberto(true);
       setAuthMode('login');
       return;
     }
+
+    setAnnualLandingOpen(false);
 
     if (!profile) {
       return;
@@ -2828,6 +3014,20 @@ function App() {
     pendingPlansLinkRef.current = false;
 
     if (direto && showAnnualOffer) {
+      // Escolheu "Criar conta e garantir meu ano" ou "Entrar" na tela da
+      // oferta: pagamento direto, mesmo com a conta recém-criada.
+      if (wantsAnnualDirectBuy()) {
+        annualDirectCheckoutOpenedRef.current = true;
+        clearAnnualLandingIntent();
+        clearCampaignSignupMarker();
+        trackEvent('oferta_checkout_direto_aberto', {
+          plan_key: 'annual',
+          origem: annualLinkOriginRef.current,
+        });
+        openAnnualCheckout(null);
+        return;
+      }
+
       // Conta recém-criada pelo link: quem cuida é a tela da oferta, antes das
       // boas-vindas (efeito do onboarding).
       if (accessState?.isTrialAccess && !profile.welcome_onboarding_seen_at) {
@@ -2844,9 +3044,39 @@ function App() {
       return;
     }
 
+    clearAnnualLandingIntent();
     handleUpgradeInsights('home');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadingUser, user?.id, profile, annualOffer.open]);
+
+  // Tela da oferta (sem sessão): cada botão guarda a intenção e abre o
+  // formulário certo. O destino e as utm seguem no link de confirmação.
+  const openAuthFromLanding = (intencao, mode) => {
+    annualLandingChoiceRef.current = true;
+    saveAnnualLandingIntent(intencao, readUtmParams());
+    setAnnualLandingOpen(false);
+    setAuthError('');
+    setAuthFeedback('');
+    setAuthMode(mode);
+    setAuthPanelAberto(true);
+  };
+
+  const handleLandingCreateAccount = () => {
+    trackOfferLandingEvent('oferta_landing_criar_conta_click');
+    openAuthFromLanding('comprar', 'signup');
+  };
+
+  const handleLandingLogin = () => {
+    trackOfferLandingEvent('oferta_landing_entrar_click');
+    openAuthFromLanding('comprar', 'login');
+  };
+
+  // "Quero testar antes": cadastro normal, com as boas-vindas do teste.
+  const handleLandingTryFirst = () => {
+    pendingAnnualDirectRef.current = false;
+    clearCampaignSignupMarker();
+    openAuthFromLanding('testar', 'signup');
+  };
 
   // Cadastro novo vindo do link: escolheu pagar agora.
   const handleAnnualWelcomeBuy = () => {
@@ -3502,7 +3732,7 @@ function App() {
       email: normalizedEmail,
       password,
       options: {
-        emailRedirectTo: window.location.origin,
+        emailRedirectTo: buildSignupRedirectUrl(),
         data: {
           terms_accepted: true,
           terms_accepted_at: acceptedAt,
@@ -3585,7 +3815,7 @@ function App() {
     const { error } = await supabase.auth.resend({
       type: 'signup',
       email: normalizedEmail,
-      options: { emailRedirectTo: window.location.origin },
+      options: { emailRedirectTo: buildSignupRedirectUrl() },
     });
 
     if (error) {
@@ -5176,6 +5406,14 @@ function App() {
       />
 
       <ProductTip tip={activeTip} onDismiss={dismissActiveTip} />
+
+      <AnnualOfferLanding
+        open={annualLandingOpen && !user}
+        offer={annualOffer}
+        onCreateAccount={handleLandingCreateAccount}
+        onLogin={handleLandingLogin}
+        onTryFirst={handleLandingTryFirst}
+      />
 
       <AnnualOfferWelcome
         open={annualWelcomeOpen}

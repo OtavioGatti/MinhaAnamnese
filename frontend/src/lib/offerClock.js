@@ -9,7 +9,7 @@ export const DIA_MS = 24 * HORA;
 
 // Por onde a pessoa chegou à oferta. Espelha ORIGENS_DA_OFERTA de
 // backend/services/serverEvents.js.
-export const OFFER_ORIGINS = ['email', 'whatsapp', 'barra', 'cartao', 'bloqueio', 'post'];
+export const OFFER_ORIGINS = ['email', 'whatsapp', 'barra', 'cartao', 'bloqueio', 'post', 'anuncio'];
 
 export function normalizeOfferOrigin(value) {
   const origem = String(value || '').trim().toLowerCase();
@@ -28,6 +28,11 @@ export function offerOriginFromSearch(search = '') {
 
   if (source === 'whatsapp' || medium === 'whatsapp') {
     return 'whatsapp';
+  }
+
+  // Anúncio pago (Meta, Google): utm_medium de mídia paga ou a fonte do anúncio.
+  if (['ads', 'cpc', 'paid', 'paid_social'].includes(medium) || source === 'meta') {
+    return 'anuncio';
   }
 
   if (['instagram', 'facebook', 'tiktok', 'post'].includes(source) || medium === 'social') {

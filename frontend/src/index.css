@@ -6727,6 +6727,46 @@ button.offer-countdown {
   opacity: 0.8;
 }
 
+/* Tela da oferta para quem chega pelo link sem sessão. Acima do conteúdo e
+   abaixo do banner de cookies, cuja altura já vira folga no fundo da janela
+   (html.has-cookie-banner .app-modal-backdrop): o botão principal nunca fica
+   coberto. */
+.offer-landing-modal {
+  gap: 0.75rem;
+  padding-block: 1.75rem;
+}
+
+.offer-landing-title {
+  margin: 0;
+  font-size: clamp(1.6rem, 6.5vw, 2.1rem);
+  line-height: 1.15;
+}
+
+.offer-landing-price {
+  white-space: nowrap;
+}
+
+.offer-landing-modal .offer-welcome-primary {
+  min-height: 3.1rem;
+  font-size: 1.05rem;
+}
+
+.offer-landing-login {
+  width: 100%;
+  min-height: 2.75rem;
+  background: none;
+  border: 1.5px solid var(--primary-600);
+  border-radius: 0.75rem;
+  color: var(--primary-600);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.offer-landing-try {
+  margin-top: 0.35rem;
+}
+
 /* Tela de pagamento do anual: prazo, Pix primeiro, depois o cartão. */
 .card-checkout-offer-deadline {
   margin: 0 0 0.6rem;
