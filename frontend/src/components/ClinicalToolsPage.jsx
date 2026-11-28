@@ -692,7 +692,7 @@ function ChecklistResult({ tool, result, copied, onCopy }) {
         ) : (
           <p>
             {result.missingFields.length > 0
-              ? `Faltam: ${result.missingFields.map((field) => field.label).join(', ')}.`
+              ? formatMissingFields(result.missingFields)
               : 'Nenhum item aplicável para o valor informado.'}
           </p>
         )}
@@ -858,6 +858,20 @@ function groupToolOutputs(outputs) {
   });
 }
 
+// Escala longa (GDS-15, checklists) listava todas as perguntas num paragrafo
+// so, que tomava a coluna inteira. Ate 3 cita todas; acima disso, as 2
+// primeiras e a contagem do resto.
+const MISSING_FIELDS_SHOWN = 2;
+
+function formatMissingFields(fields = []) {
+  const labels = fields.map((field) => field.label).filter(Boolean);
+  if (labels.length <= MISSING_FIELDS_SHOWN + 1) {
+    return `Faltam: ${labels.join(', ')}.`;
+  }
+  const rest = labels.length - MISSING_FIELDS_SHOWN;
+  return `Faltam ${labels.length} itens: ${labels.slice(0, MISSING_FIELDS_SHOWN).join(', ')} e mais ${rest}.`;
+}
+
 function ClinicalToolResult({ tool, result, copied, onCopy }) {
   const hasOutputs = Array.isArray(result?.outputs) && result.outputs.length > 0;
 
@@ -867,7 +881,7 @@ function ClinicalToolResult({ tool, result, copied, onCopy }) {
         <span>Resultado</span>
         <h3>Preencha os campos obrigatórios</h3>
         {result?.missingFields?.length ? (
-          <p>Faltam: {result.missingFields.map((field) => field.label).join(', ')}.</p>
+          <p>{formatMissingFields(result.missingFields)}</p>
         ) : null}
       </section>
     );
@@ -886,7 +900,7 @@ function ClinicalToolResult({ tool, result, copied, onCopy }) {
             </div>
           </div>
           {item.missingFields?.length ? (
-            <p>Faltam: {item.missingFields.map((field) => field.label).join(', ')}.</p>
+            <p>{formatMissingFields(item.missingFields)}</p>
           ) : null}
         </section>
       );

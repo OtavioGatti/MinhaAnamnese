@@ -90,6 +90,11 @@ body {
   border-radius: 18px;
   box-shadow: 0 10px 24px rgba(15, 23, 42, 0.045);
   backdrop-filter: blur(10px);
+  /* Com "Reativar plano" + "Profissional expirado" (e o item Afiliados) a
+     linha passava da largura e o bloco do perfil saia para fora do cartao.
+     Quando nao cabe, as acoes descem para a linha de baixo, a direita. */
+  flex-wrap: wrap;
+  row-gap: 0.6rem;
 }
 
 .product-topbar-brand {
@@ -167,6 +172,7 @@ body {
   display: flex;
   align-items: center;
   gap: 0.75rem;
+  margin-left: auto;
 }
 
 .product-profile-chip {
@@ -4695,6 +4701,9 @@ html.has-cookie-banner .plan-comparison-modal {
 
 .clinical-tool-detail-panel {
   gap: 0.9rem;
+  /* A coluna implicita (auto) crescia ate o min-content da area de
+     trabalho e a coluna de resultado vazava para fora do painel. */
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .clinical-tool-detail-header {
@@ -4830,6 +4839,9 @@ html.has-cookie-banner .plan-comparison-modal {
   top: 1rem;
   display: grid;
   gap: 0.8rem;
+  min-width: 0;
+  /* URL longa da fonte nao pode alargar a coluna. */
+  overflow-wrap: anywhere;
 }
 
 .clinical-tool-result-stack {
