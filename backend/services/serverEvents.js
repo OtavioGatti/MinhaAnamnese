@@ -10,8 +10,14 @@
 // Só metadados de medição: nunca e-mail, nome, valor digitado ou texto clínico.
 // Melhor esforço: falha aqui nunca derruba quem chamou.
 
-const EVENTOS_DO_SERVIDOR = new Set(['checkout_iniciado', 'checkout_abandonado', 'pagamento_aprovado']);
-const CHAVES_PERMITIDAS = ['plan_key', 'billing_kind', 'origem'];
+const EVENTOS_DO_SERVIDOR = new Set([
+  'checkout_iniciado',
+  'checkout_abandonado',
+  'pagamento_aprovado',
+  // E-mail de campanha entregue ao provedor; `envio` diz qual (ex.: bf26_1a).
+  'email_campanha_enviado',
+]);
+const CHAVES_PERMITIDAS = ['plan_key', 'billing_kind', 'origem', 'envio'];
 // Por onde a pessoa chegou à oferta. Lista fechada, espelhada no frontend
 // (OFFER_ORIGINS em src/lib/annualOffer.js).
 const ORIGENS_DA_OFERTA = ['email', 'whatsapp', 'barra', 'cartao', 'bloqueio', 'post'];
