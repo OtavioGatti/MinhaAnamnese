@@ -27,6 +27,12 @@ const { recordServerEvent } = require('./serverEvents');
 const CAMPANHA = 'bf26';
 const FUSO = 'America/Sao_Paulo';
 const RESEND_API_URL = 'https://api.resend.com/emails';
+const RESEND_USAGE_URL = 'https://api.resend.com/usage';
+// Teto diário da campanha: a conta do provedor entrega 100 e-mails por dia, e a
+// confirmação de cadastro usa a mesma cota. Parando em 90, sobram 10 para quem
+// está criando conta. O "dia" é o do provedor (zera às 00h UTC, 21h de
+// Brasília), e o número usado vem dele, não de uma conta nossa.
+const TETO_DIARIO = 90;
 const DEFAULT_FROM = 'Minha Anamnese <onboarding@resend.dev>';
 const DEFAULT_REPLY_TO = 'minhaanamnese@gmail.com';
 const LINK_BASE = 'https://minhaanamnese.com.br/assinar/anual?utm_source=email&utm_medium=base&utm_campaign=';
@@ -530,6 +536,39 @@ async function deliver({ to, email, optOutUrl }) {
   }
 }
 
+/**
+ * Quantos e-mails ainda cabem hoje, pelo contador do próprio provedor (que
+ * inclui tudo: campanha, rotinas e confirmação de cadastro).
+ * Sem conseguir ler o contador, devolve 0: melhor não enviar do que arriscar
+ * travar o cadastro de quem está chegando.
+ */
+async function getDailyRoom() {
+  const { resendKey } = getConfig();
+
+  try {
+    const response = await fetch(RESEND_USAGE_URL, { headers: { Authorization: `Bearer ${resendKey}` } });
+    const json = response.ok ? await response.json() : null;
+    const diario = json?.emails?.daily;
+    const usados = Number(diario?.used);
+
+    if (!Number.isFinite(usados)) {
+      return { usados: null, teto: TETO_DIARIO, restante: 0, zeraEm: null };
+    }
+
+    return computeDailyRoom({ usados, limiteDoProvedor: Number(diario.limit), zeraEm: diario.resets_at || null });
+  } catch (_error) {
+    return { usados: null, teto: TETO_DIARIO, restante: 0, zeraEm: null };
+  }
+}
+
+// Puro, para testar. O teto nunca passa do limite do provedor menos a folga.
+function computeDailyRoom({ usados, limiteDoProvedor = 100, zeraEm = null }) {
+  const limite = Number.isFinite(limiteDoProvedor) && limiteDoProvedor > 0 ? limiteDoProvedor : 100;
+  const teto = Math.min(TETO_DIARIO, Math.max(0, limite - 10));
+
+  return { usados, teto, restante: Math.max(0, teto - usados), zeraEm };
+}
+
 function isCampaignAvailable() {
   const { url, serviceRoleKey } = getConfig();
   return Boolean(url && serviceRoleKey);
@@ -585,7 +624,15 @@ async function runCampaignSend(envio, { dryRun = true, limit = LOTE_PADRAO, now 
     return { ...resumo, bloqueio: 'envio_nao_configurado' };
   }
 
-  const lote = pendentes.slice(0, Math.max(1, Math.min(Number(limit) || LOTE_PADRAO, LOTE_MAXIMO)));
+  // Teto diário: lê o contador do provedor antes de cada lote.
+  const cota = await getDailyRoom();
+
+  if (cota.restante <= 0) {
+    return { ...resumo, bloqueio: cota.usados === null ? 'cota_do_provedor_indisponivel' : 'teto_diario_atingido', cotaDoDia: cota };
+  }
+
+  const tamanhoDoLote = Math.min(Number(limit) || LOTE_PADRAO, LOTE_MAXIMO, cota.restante);
+  const lote = pendentes.slice(0, Math.max(1, tamanhoDoLote));
   const motivos = new Map();
   let enviados = 0;
   let falhas = 0;
@@ -637,6 +684,7 @@ async function runCampaignSend(envio, { dryRun = true, limit = LOTE_PADRAO, now 
     falhas,
     motivosDeFalha: [...motivos.entries()].map(([motivo, vezes]) => ({ motivo, vezes })),
     restantes: pendentes.length - enviados,
+    cotaDoDia: { ...cota, usados: cota.usados + enviados, restante: Math.max(0, cota.restante - enviados) },
   };
 }
 
@@ -672,6 +720,9 @@ async function sendCampaignTest({ to, firstName = 'Marina', optOutUserId }) {
 module.exports = {
   CAMPANHA,
   ENVIOS,
+  TETO_DIARIO,
+  computeDailyRoom,
+  getDailyRoom,
   buildCampaignContent,
   buildCampaignEmail,
   buildCheckoutLink,

@@ -11,6 +11,8 @@ delete process.env.RENDER_EXTERNAL_URL;
 
 const {
   ENVIOS,
+  TETO_DIARIO,
+  computeDailyRoom,
   buildCampaignContent,
   buildCampaignEmail,
   buildCheckoutLink,
@@ -277,6 +279,24 @@ test('o envio lê o cadastro de afiliados e falha inteiro se não conseguir', ()
   assert.match(carga, /selectRecipients\(\{ profiles, organizou, abriuPlanos, afiliados, now \}\)/);
   // A leitura não tem "catch": erro aqui interrompe o envio, em vez de seguir sem a lista.
   assert.doesNotMatch(carga, /catch/);
+});
+
+test('teto de 90 e-mails por dia, pelo contador do provedor, com folga para o cadastro', () => {
+  assert.equal(TETO_DIARIO, 90);
+  assert.equal(computeDailyRoom({ usados: 0 }).restante, 90);
+  assert.equal(computeDailyRoom({ usados: 2 }).restante, 88);
+  assert.equal(computeDailyRoom({ usados: 90 }).restante, 0);
+  assert.equal(computeDailyRoom({ usados: 97 }).restante, 0);
+  // Se o limite do provedor for menor, a folga de 10 continua valendo.
+  assert.equal(computeDailyRoom({ usados: 0, limiteDoProvedor: 50 }).restante, 40);
+
+  const servico = lerFonte('../services/blackFridayCampaign.js');
+  const envio = servico.slice(servico.indexOf('// Teto diário: lê o contador do provedor antes de cada lote.'), servico.indexOf('for (const profile of lote)'));
+
+  // O lote nunca passa do que resta no dia, e sem contador não sai nada.
+  assert.match(envio, /Math\.min\(Number\(limit\) \|\| LOTE_PADRAO, LOTE_MAXIMO, cota\.restante\)/);
+  assert.match(envio, /if \(cota\.restante <= 0\) \{/);
+  assert.match(servico, /return \{ usados: null, teto: TETO_DIARIO, restante: 0, zeraEm: null \};/);
 });
 
 test('evento email_campanha_enviado leva só qual envio foi', () => {
