@@ -20,7 +20,7 @@ const EVENTOS_DO_SERVIDOR = new Set([
 const CHAVES_PERMITIDAS = ['plan_key', 'billing_kind', 'origem', 'envio'];
 // Por onde a pessoa chegou à oferta. Lista fechada, espelhada no frontend
 // (OFFER_ORIGINS em src/lib/annualOffer.js).
-const ORIGENS_DA_OFERTA = ['email', 'whatsapp', 'barra', 'cartao', 'bloqueio', 'post'];
+const ORIGENS_DA_OFERTA = ['email', 'whatsapp', 'barra', 'cartao', 'bloqueio', 'post', 'anuncio'];
 
 function normalizeOfferOrigin(value) {
   const origem = String(value || '').trim().toLowerCase();

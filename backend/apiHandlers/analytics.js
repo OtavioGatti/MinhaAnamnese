@@ -32,6 +32,12 @@ const ALLOWED_EVENTS = new Set([
   'cronometro_click',
   'cadastro_campanha_pagou_direto',
   'cadastro_campanha_testar_antes',
+  // Tela da oferta para quem abre /assinar/anual sem sessão: a visita e os
+  // dois botões. Medição própria, sem cookie (o navegador manda sem depender
+  // do aceite): só utm do link e celular/computador.
+  'oferta_landing_visita',
+  'oferta_landing_criar_conta_click',
+  'oferta_landing_entrar_click',
   // Cartas e documentos
   'carta_gerada',
   'carta_copiada',
@@ -160,7 +166,10 @@ function sanitizeMetadata(metadata) {
     // domínio de onde veio (nunca a página).
     'canal',
     'utm_source',
+    'utm_medium',
     'utm_campaign',
+    // Tela da oferta sem sessão: 'celular' ou 'computador'.
+    'dispositivo',
     'ref_host',
     // Suporte: só o id do assunto (pagamento, erro…), nunca a mensagem.
     'assunto',

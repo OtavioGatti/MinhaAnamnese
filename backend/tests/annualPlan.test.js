@@ -304,7 +304,7 @@ test('eventos do servidor levam só plano, tipo de cobrança e origem da lista f
   );
   assert.ok(buildServerEventRow({ eventName: 'checkout_abandonado', userId: CONTA, metadata: { plan_key: 'annual' } }));
   assert.equal(buildServerEventRow({ eventName: 'qualquer_outro', userId: CONTA }), null);
-  assert.deepEqual(ORIGENS_DA_OFERTA, ['email', 'whatsapp', 'barra', 'cartao', 'bloqueio', 'post']);
+  assert.deepEqual(ORIGENS_DA_OFERTA, ['email', 'whatsapp', 'barra', 'cartao', 'bloqueio', 'post', 'anuncio']);
   assert.equal(normalizeOfferOrigin('WhatsApp'), 'whatsapp');
   assert.equal(normalizeOfferOrigin('outro'), null);
 });
@@ -453,6 +453,7 @@ test('origem do link: só valores da lista, pela utm', async () => {
   assert.equal(offerOriginFromSearch('?utm_source=email&utm_campaign=bf26'), 'email');
   assert.equal(offerOriginFromSearch('?utm_source=whatsapp'), 'whatsapp');
   assert.equal(offerOriginFromSearch('?utm_source=instagram&utm_medium=social'), 'post');
+  assert.equal(offerOriginFromSearch('?utm_source=meta&utm_medium=ads&utm_campaign=bf26'), 'anuncio');
   assert.equal(offerOriginFromSearch('?utm_source=joao@x.com'), null);
   assert.equal(offerOriginFromSearch(''), null);
 });
@@ -557,8 +558,33 @@ test('frontend: link direto /assinar/anual abre o pagamento e, fora do prazo, os
   const efeito = app.slice(app.indexOf('// Links /assinar/anual e /planos.'), app.indexOf('// Cadastro novo vindo do link: escolheu pagar agora.'));
 
   assert.match(app, /const ANNUAL_DIRECT_PATH = '\/assinar\/anual';/);
-  assert.match(efeito, /if \(direto && showAnnualOffer\) \{[\s\S]*openAnnualCheckout\(null\);[\s\S]*\}\s*handleUpgradeInsights\('home'\);/);
+  assert.match(efeito, /if \(direto && showAnnualOffer\) \{[\s\S]*openAnnualCheckout\(null\);[\s\S]*\}\s*(clearAnnualLandingIntent\(\);\s*)?handleUpgradeInsights\('home'\);/);
   assert.match(efeito, /setAuthPanelAberto\(true\);/);
   // Nenhum dado pessoal vai para o endereço: o link só lê utm.
   assert.doesNotMatch(efeito, /email=|user\.email|window\.location\.(href|search) =/);
+});
+
+test('tela da oferta sem sessão: aparece antes do login, guarda destino e utm e mede sem cookie', () => {
+  const app = fs.readFileSync(path.join(__dirname, '../../frontend/src/App.jsx'), 'utf8');
+  const landing = fs.readFileSync(path.join(__dirname, '../../frontend/src/components/AnnualOfferLanding.jsx'), 'utf8');
+
+  // Textos aprovados pelo dono.
+  for (const texto of [
+    'Seu ano inteiro por <span className="offer-landing-price">R$ 149,90</span>',
+    'Em vez de R$ 298,80 no mensal. Só até segunda, 30/11.',
+    'Criar conta e garantir meu ano',
+    'Já tenho conta. Entrar',
+    'Quero testar antes',
+    'O teste dura 7 dias, mas este preço acaba na segunda, às 23h59.',
+  ]) {
+    assert.ok(landing.includes(texto), `faltou: ${texto}`);
+  }
+
+  // O link de confirmação do cadastro volta ao /assinar/anual com as utm.
+  assert.match(app, /emailRedirectTo: buildSignupRedirectUrl\(\)/);
+  assert.doesNotMatch(app, /emailRedirectTo: window\.location\.origin/);
+  // A medição da tela não passa pelo aceite de cookies nem manda dado pessoal.
+  const medicao = app.slice(app.indexOf('function trackOfferLandingEvent'), app.indexOf('function isPasswordRecoveryPath'));
+  assert.doesNotMatch(medicao, /canTrackNonEssentialCookies|email|phone|user_id/);
+  assert.match(medicao, /dispositivo: getDeviceKind\(\)/);
 });
